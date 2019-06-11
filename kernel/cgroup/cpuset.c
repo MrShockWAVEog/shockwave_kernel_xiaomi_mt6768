@@ -958,6 +958,44 @@ static void update_cpumasks_hier(struct cpuset *cs, struct cpumask *new_cpus)
 		rebuild_sched_domains_locked();
 }
 
+#ifdef CONFIG_CPUSET_ASSIST
+static void cpuset_assist(struct cpuset *cs, struct cpumask *requested)
+{
+	static const struct {
+		const char *name;
+		const char *cpus;
+	} targets[] = {
+		{ "background", "0-1" },
+		{ "camera-daemon", "0-7" },
+		{ "foreground", "0-7" },
+		{ "restricted", "0-5" },
+		{ "system-background", "0-2" },
+		{ "top-app", "0-7" },
+	};
+	char name[32];
+	cpumask_t mask;
+	int i;
+
+	if (is_in_v2_mode() || parent_cs(cs) != &top_cpuset ||
+	    !is_global_init(current) || cpumask_empty(requested))
+		return;
+
+	if (cgroup_name(cs->css.cgroup, name, sizeof(name)) < 0)
+		return;
+
+	for (i = 0; i < ARRAY_SIZE(targets); i++) {
+		if (strcmp(name, targets[i].name))
+			continue;
+		if (cpulist_parse(targets[i].cpus, &mask))
+			return;
+		cpumask_and(&mask, &mask, requested);
+		if (cpumask_intersects(&mask, cpu_active_mask))
+			cpumask_copy(requested, &mask);
+		return;
+	}
+}
+#endif
+
 /**
  * update_cpumask - update the cpus_allowed mask of a cpuset and all tasks in it
  * @cs: the cpuset to consider
@@ -990,6 +1028,10 @@ static int update_cpumask(struct cpuset *cs, struct cpuset *trialcs,
 	if (!cpumask_subset(trialcs->cpus_requested, cpu_present_mask))
 		return -EINVAL;
 
+#ifdef CONFIG_CPUSET_ASSIST
+	if (cpumask_subset(trialcs->cpus_requested, parent_cs(cs)->cpus_allowed))
+		cpuset_assist(cs, trialcs->cpus_requested);
+#endif
 	cpumask_and(trialcs->cpus_allowed, trialcs->cpus_requested, cpu_active_mask);
 
 	/* Nothing to do if the cpus didn't change */

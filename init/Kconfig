@@ -1017,6 +1017,14 @@ config CPUSETS
 
 	  Say N if unsure.
 
+config CPUSET_ASSIST
+	bool "Constrain Android init cpuset masks on MT6768"
+	depends on CPUSETS && MACH_MT6768
+	help
+	  Restrict legacy top-level Android CPU masks written by init.
+	  Never add a CPU to the requested set. Existing hotplug and
+	  hierarchy checks still apply. Leave disabled for stock profiles.
+
 config PROC_PID_CPUSET
 	bool "Include legacy /proc/<pid>/cpuset file"
 	depends on CPUSETS
