@@ -1025,6 +1025,34 @@ config CPUSET_ASSIST
 	  Never add a CPU to the requested set. Existing hotplug and
 	  hierarchy checks still apply. Leave disabled for stock profiles.
 
+if CPUSET_ASSIST
+
+config CPUSET_BG
+	string "background CPU list"
+	default "0-1"
+
+config CPUSET_CAMERA
+	string "camera-daemon CPU list"
+	default "0-7"
+
+config CPUSET_FG
+	string "foreground CPU list"
+	default "0-7"
+
+config CPUSET_RESTRICTED
+	string "restricted CPU list"
+	default "0-5"
+
+config CPUSET_SYSTEM_BG
+	string "system-background CPU list"
+	default "0-2"
+
+config CPUSET_TOP_APP
+	string "top-app CPU list"
+	default "0-7"
+
+endif
+
 config PROC_PID_CPUSET
 	bool "Include legacy /proc/<pid>/cpuset file"
 	depends on CPUSETS

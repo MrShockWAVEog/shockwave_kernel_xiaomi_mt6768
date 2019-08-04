@@ -965,12 +965,12 @@ static void cpuset_assist(struct cpuset *cs, struct cpumask *requested)
 		const char *name;
 		const char *cpus;
 	} targets[] = {
-		{ "background", "0-1" },
-		{ "camera-daemon", "0-7" },
-		{ "foreground", "0-7" },
-		{ "restricted", "0-5" },
-		{ "system-background", "0-2" },
-		{ "top-app", "0-7" },
+		{ "background", CONFIG_CPUSET_BG },
+		{ "camera-daemon", CONFIG_CPUSET_CAMERA },
+		{ "foreground", CONFIG_CPUSET_FG },
+		{ "restricted", CONFIG_CPUSET_RESTRICTED },
+		{ "system-background", CONFIG_CPUSET_SYSTEM_BG },
+		{ "top-app", CONFIG_CPUSET_TOP_APP },
 	};
 	char name[32];
 	cpumask_t mask;
