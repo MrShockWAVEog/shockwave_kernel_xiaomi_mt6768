@@ -14,6 +14,14 @@ static inline u64 thermal_load_avg(struct rq *rq)
 {
 	return READ_ONCE(rq->avg_thermal.load_avg);
 }
+
+static inline unsigned long thermal_capacity(int cpu)
+{
+	unsigned long cap = max_t(unsigned long, capacity_orig_of(cpu), 1);
+	unsigned long pressure = thermal_load_avg(cpu_rq(cpu));
+
+	return cap - min(pressure, cap - 1);
+}
 #else
 static inline int
 update_thermal_load_avg(u64 now, struct rq *rq, u64 capacity)

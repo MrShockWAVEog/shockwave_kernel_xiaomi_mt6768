@@ -9516,6 +9516,11 @@ static void update_cpu_capacity(struct sched_domain *sd, int cpu)
 
 	capacity *= arch_scale_max_freq_capacity(sd, cpu);
 	capacity >>= SCHED_CAPACITY_SHIFT;
+#ifdef CONFIG_SCHED_THERMAL_PRESSURE
+	/* Policy limits can already include the thermal cap. */
+	capacity = min(capacity, thermal_capacity(cpu));
+	capacity = max(capacity, 1UL);
+#endif
 
 	mcc = &cpu_rq(cpu)->rd->max_cpu_capacity;
 
