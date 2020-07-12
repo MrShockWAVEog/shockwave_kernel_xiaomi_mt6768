@@ -25,6 +25,18 @@ unsigned long topology_get_cpu_scale(struct sched_domain *sd, int cpu)
 
 void topology_set_cpu_scale(unsigned int cpu, unsigned long capacity);
 
+#ifdef CONFIG_SCHED_THERMAL_PRESSURE
+DECLARE_PER_CPU(unsigned long, thermal_pressure);
+
+static inline unsigned long topology_get_thermal_pressure(int cpu)
+{
+	return READ_ONCE(per_cpu(thermal_pressure, cpu));
+}
+
+void topology_set_thermal_pressure(const struct cpumask *cpus,
+				   unsigned long pressure);
+#endif
+
 DECLARE_PER_CPU(unsigned long, freq_scale);
 
 static inline
