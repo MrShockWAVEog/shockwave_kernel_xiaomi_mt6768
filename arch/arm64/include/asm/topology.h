@@ -45,6 +45,7 @@ int pcibus_to_node(struct pci_bus *bus);
 
 /* Replace task scheduler's default max-frequency-invariant accounting */
 #ifdef CONFIG_SCHED_THERMAL_PRESSURE
+#define arch_update_thermal_pressure topology_update_thermal_pressure
 #define arch_scale_thermal_pressure topology_get_thermal_pressure
 #endif
 #define arch_scale_max_freq_capacity topology_get_max_freq_scale

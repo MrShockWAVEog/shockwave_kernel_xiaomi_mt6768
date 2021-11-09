@@ -27,6 +27,8 @@ void topology_set_cpu_scale(unsigned int cpu, unsigned long capacity);
 
 #ifdef CONFIG_SCHED_THERMAL_PRESSURE
 DECLARE_PER_CPU(unsigned long, thermal_pressure);
+void topology_update_thermal_pressure(const struct cpumask *cpus,
+				      unsigned long capped_freq);
 
 static inline unsigned long topology_get_thermal_pressure(int cpu)
 {

@@ -172,6 +172,38 @@ void arch_set_max_freq_scale(struct cpumask *cpus,
 static DEFINE_MUTEX(cpu_scale_mutex);
 DEFINE_PER_CPU(unsigned long, cpu_scale) = SCHED_CAPACITY_SCALE;
 
+#ifdef CONFIG_SCHED_THERMAL_PRESSURE
+void topology_update_thermal_pressure(const struct cpumask *cpus,
+				      unsigned long capped_freq)
+{
+	unsigned int cpu = cpumask_first(cpus);
+	unsigned long max_freq, cap, available;
+
+	if (cpu >= nr_cpu_ids)
+		return;
+
+	max_freq = READ_ONCE(per_cpu(max_cpu_freq, cpu));
+	cap = topology_get_cpu_scale(NULL, cpu);
+	if (!max_freq || !cap || capped_freq >= max_freq) {
+		topology_set_thermal_pressure(cpus, 0);
+		return;
+	}
+
+#ifdef CONFIG_NONLINEAR_FREQ_CTL
+	{
+		unsigned long peak = get_freq_capacity_lt(cpu, max_freq);
+
+		if (!peak)
+			return;
+		available = mult_frac(cap, get_freq_capacity_lt(cpu, capped_freq), peak);
+	}
+#else
+	available = mult_frac(cap, capped_freq, max_freq);
+#endif
+	topology_set_thermal_pressure(cpus, cap - clamp(available, 1UL, cap));
+}
+#endif
+
 void topology_set_cpu_scale(unsigned int cpu, unsigned long capacity)
 {
 	per_cpu(cpu_scale, cpu) = capacity;
