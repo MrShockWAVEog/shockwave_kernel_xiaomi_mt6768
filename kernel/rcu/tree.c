@@ -3030,6 +3030,8 @@ __call_rcu(struct rcu_head *head, rcu_callback_t func,
 		if (rcu_segcblist_empty(&rdp->cblist))
 			rcu_segcblist_init(&rdp->cblist);
 	}
+	/* Local 4.19 lists count only kfree callbacks as lazy. */
+	lazy = __is_kfree_rcu_offset((unsigned long)func);
 	rcu_segcblist_enqueue(&rdp->cblist, head, lazy);
 	if (!lazy)
 		rcu_idle_count_callbacks_posted();

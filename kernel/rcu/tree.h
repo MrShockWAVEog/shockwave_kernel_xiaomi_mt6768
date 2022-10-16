@@ -242,6 +242,10 @@ struct rcu_data {
 	struct task_struct *nocb_kthread;
 	raw_spinlock_t nocb_lock;	/* Guard following pair of fields. */
 	int nocb_defer_wakeup;		/* Defer wakeup of nocb_kthread. */
+#ifdef CONFIG_RCU_LAZY
+	struct timer_list lazy_timer;
+	unsigned long lazy_len;		/* Protected by nocb_lock. */
+#endif
 	struct timer_list nocb_timer;	/* Enforce finite deferral. */
 
 	/* The following fields are used by the leader, hence own cacheline. */
