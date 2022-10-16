@@ -223,6 +223,14 @@ config RCU_BOOST_DELAY
 
 	  Accept the default if unsure.
 
+config RCU_LAZY
+	bool "RCU callback lazy invocation functionality"
+	depends on RCU_NOCB_CPU && PREEMPT_RCU
+	help
+	  Batch ordinary preemptible RCU callbacks on offloaded CPUs.
+	  Use rcu_nocbs=all or a CPU list to choose the offloaded CPUs.
+	  An urgent callback or a full batch wakes the leader early.
+
 config RCU_NOCB_CPU
 	bool "Offload RCU callback processing from boot-selected CPUs"
 	depends on TREE_RCU || PREEMPT_RCU
