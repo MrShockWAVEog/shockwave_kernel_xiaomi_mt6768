@@ -2121,6 +2121,59 @@ static void rcu_lazy_wake(struct timer_list *timer)
 }
 #endif
 
+#ifdef CONFIG_RCU_LAZY
+static unsigned long lazy_rcu_shrink_count(struct shrinker *s,
+					   struct shrink_control *sc)
+{
+	unsigned long count = 0;
+	int cpu;
+
+	for_each_possible_cpu(cpu)
+		count += READ_ONCE(per_cpu(rcu_preempt_data, cpu).lazy_len);
+	return count;
+}
+
+static unsigned long lazy_rcu_shrink_scan(struct shrinker *s,
+					  struct shrink_control *sc)
+{
+	unsigned long flags, count = 0;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct rcu_data *rdp = per_cpu_ptr(&rcu_preempt_data, cpu);
+
+		if (!READ_ONCE(rdp->lazy_len))
+			continue;
+		raw_spin_lock_irqsave(&rdp->nocb_lock, flags);
+		if (!rdp->lazy_len) {
+			raw_spin_unlock_irqrestore(&rdp->nocb_lock, flags);
+			continue;
+		}
+		count += rdp->lazy_len;
+		rdp->lazy_len = 0;
+		del_timer(&rdp->lazy_timer);
+		__wake_nocb_leader(rdp, true, flags);
+		if (count >= sc->nr_to_scan)
+			break;
+	}
+	return count ? count : SHRINK_STOP;
+}
+
+static struct shrinker lazy_rcu_shrinker = {
+	.count_objects = lazy_rcu_shrink_count,
+	.scan_objects = lazy_rcu_shrink_scan,
+	.seeks = DEFAULT_SEEKS,
+};
+
+static int __init lazy_rcu_shrinker_init(void)
+{
+	if (!cpumask_available(rcu_nocb_mask) || cpumask_empty(rcu_nocb_mask))
+		return 0;
+	return register_shrinker(&lazy_rcu_shrinker);
+}
+late_initcall(lazy_rcu_shrinker_init);
+#endif
+
 /*
  * Enqueue the specified string of rcu_head structures onto the specified
  * CPU's no-CBs lists.  The CPU is specified by rdp, the head of the
