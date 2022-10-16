@@ -60,6 +60,7 @@
 #include <linux/random.h>
 #include <linux/trace_events.h>
 #include <linux/suspend.h>
+#include <linux/shrinker.h>
 #include <linux/ftrace.h>
 
 #include "tree.h"
