@@ -24,6 +24,13 @@
 #define __LINUX_RCU_H
 
 #include <trace/events/rcu.h>
+
+#ifndef CONFIG_TINY_RCU
+bool rcu_async_should_hurry(void);
+void rcu_async_hurry(void);
+void rcu_async_relax(void);
+#endif
+
 #ifdef CONFIG_RCU_TRACE
 #define RCU_TRACE(stmt) stmt
 #else /* #ifdef CONFIG_RCU_TRACE */
