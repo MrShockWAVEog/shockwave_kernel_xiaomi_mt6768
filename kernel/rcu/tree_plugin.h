@@ -2211,7 +2211,8 @@ static void __call_rcu_nocb_enqueue(struct rcu_data *rdp,
 
 #ifdef CONFIG_RCU_LAZY
 	if (batch) {
-		if (defer && (old_rhpp == &rdp->nocb_head || rdp->lazy_len) &&
+		if (defer && !rcu_async_should_hurry() &&
+		    (old_rhpp == &rdp->nocb_head || rdp->lazy_len) &&
 		    atomic_long_read(&rdp->nocb_q_count) < qhimark) {
 			if (!rdp->lazy_len)
 				mod_timer(&rdp->lazy_timer, jiffies + 10 * HZ);
