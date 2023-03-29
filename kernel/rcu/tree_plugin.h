@@ -2133,7 +2133,7 @@ static unsigned long lazy_rcu_shrink_count(struct shrinker *s,
 	unsigned long count = 0;
 	int cpu;
 
-	for_each_possible_cpu(cpu)
+	for_each_cpu(cpu, rcu_nocb_mask)
 		count += READ_ONCE(per_cpu(rcu_preempt_data, cpu).lazy_len);
 	return count;
 }
@@ -2144,7 +2144,7 @@ static unsigned long lazy_rcu_shrink_scan(struct shrinker *s,
 	unsigned long flags, count = 0;
 	int cpu;
 
-	for_each_possible_cpu(cpu) {
+	for_each_cpu(cpu, rcu_nocb_mask) {
 		struct rcu_data *rdp = per_cpu_ptr(&rcu_preempt_data, cpu);
 
 		if (!READ_ONCE(rdp->lazy_len))
