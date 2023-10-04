@@ -8159,6 +8159,10 @@ fail:
 	return -1;
 }
 
+#ifdef CONFIG_SCHED_CASS
+#include "cass.c"
+#endif
+
 /*
  * select_task_rq_fair: Select target runqueue for the waking task in domains
  * that have the 'sd_flag' flag set. In practice, this is SD_BALANCE_WAKE,
@@ -8195,6 +8199,17 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 			new_cpu = prev_cpu;
 		}
 
+#ifdef CONFIG_SCHED_CASS
+		/* Keep MTK EAS and latency-sensitive placement above. */
+		if (!(p->flags & PF_KTHREAD)) {
+			rcu_read_lock();
+			new_cpu = cass_select_task_rq_fair(p, prev_cpu, wake_flags);
+			rcu_read_unlock();
+			if (new_cpu >= 0)
+				return new_cpu;
+			new_cpu = prev_cpu;
+		}
+#endif
 		want_affine = !READ_ONCE(rd->overutilized) && !wake_wide(p, sibling_count_hint) &&
 			      !wake_cap(p, cpu, prev_cpu) &&
 			      cpumask_test_cpu(cpu, &p->cpus_allowed);
