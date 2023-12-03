@@ -3814,6 +3814,11 @@
 			Set maximum number of finished RCU callbacks to
 			process in one batch.
 
+	rcutree.enable_rcu_lazy= [KNL]
+			Batch preempt RCU callbacks on CPUs selected with
+			rcu_nocbs=all or a CPU list. Set to 0 to disable
+			batching while retaining callback offload.
+
 	rcutree.dump_tree=	[KNL]
 			Dump the structure of the rcu_node combining tree
 			out at early boot.  This is used for diagnostic
