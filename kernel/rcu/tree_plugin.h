@@ -2105,6 +2105,9 @@ static bool rcu_nocb_cpu_needs_barrier(struct rcu_state *rsp, int cpu)
 }
 
 #ifdef CONFIG_RCU_LAZY
+static bool enable_rcu_lazy __read_mostly = !IS_ENABLED(CONFIG_RCU_LAZY_DEFAULT_OFF);
+module_param(enable_rcu_lazy, bool, 0444);
+
 /* The regular deferred wake timer must remain available to IRQ callers. */
 static void rcu_lazy_wake(struct timer_list *timer)
 {
@@ -2167,7 +2170,8 @@ static struct shrinker lazy_rcu_shrinker = {
 
 static int __init lazy_rcu_shrinker_init(void)
 {
-	if (!cpumask_available(rcu_nocb_mask) || cpumask_empty(rcu_nocb_mask))
+	if (!enable_rcu_lazy || !cpumask_available(rcu_nocb_mask) ||
+	    cpumask_empty(rcu_nocb_mask))
 		return 0;
 	return register_shrinker(&lazy_rcu_shrinker);
 }
@@ -2193,7 +2197,8 @@ static void __call_rcu_nocb_enqueue(struct rcu_data *rdp,
 	struct task_struct *t;
 
 #ifdef CONFIG_RCU_LAZY
-	bool batch = rdp->rsp == rcu_state_p && !rcu_nocb_poll &&
+	bool batch = enable_rcu_lazy && rdp->rsp == rcu_state_p &&
+		     !rcu_nocb_poll &&
 		     READ_ONCE(rdp->nocb_kthread);
 	bool flush = false;
 
