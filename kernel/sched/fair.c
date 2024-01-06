@@ -8160,6 +8160,7 @@ fail:
 }
 
 #ifdef CONFIG_SCHED_CASS
+#include "cass_rt.h"
 #include "cass.c"
 #endif
 
