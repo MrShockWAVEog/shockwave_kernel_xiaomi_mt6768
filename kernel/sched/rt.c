@@ -1440,6 +1440,10 @@ static void yield_task_rt(struct rq *rq)
 }
 
 #ifdef CONFIG_SMP
+#ifdef CONFIG_SCHED_CASS
+#include "cass_rt.h"
+#endif
+
 static int find_lowest_rq(struct task_struct *task);
 
 #ifdef CONFIG_RT_SOFTIRQ_AWARE_SCHED
@@ -1812,6 +1816,15 @@ static int find_lowest_rq(struct task_struct *task)
 			}
 		}
 	}
+#endif
+
+#ifdef CONFIG_SCHED_CASS
+	/* Preserve cpupri, RT fitness and MTK idle selection. */
+	rcu_read_lock();
+	ret = cass_select_task_rq_rt(task, cpu, lowest_mask);
+	rcu_read_unlock();
+	if (ret >= 0)
+		return ret;
 #endif
 
 	/*
