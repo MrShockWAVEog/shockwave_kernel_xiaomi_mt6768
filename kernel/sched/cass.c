@@ -95,8 +95,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu,
 			 const struct cpumask *mask, bool sync)
 {
 	/* Initialize @best such that @best always has a valid CPU at the end */
-	struct cass_cpu_cand cands[2] = { { .cpu = -1 } }, *best = cands, *curr;
-	struct cpuidle_state *idle_state;
+	struct cass_cpu_cand cands[2] = { { .cpu = -1 } }, *best = cands;
 	bool has_idle = false;
 	unsigned long p_util;
 	int cidx = 0, cpu;
@@ -108,9 +107,9 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu,
 
 	/* Caller holds the RCU read lock across idle and domain lookups. */
 	for_each_cpu_and(cpu, mask, cpu_active_mask) {
-		/* Use the free candidate slot */
-		curr = &cands[cidx];
-		curr->cpu = cpu;
+		/* Use the free candidate slot for @curr */
+		struct cass_cpu_cand *curr = &cands[cidx];
+		struct cpuidle_state *idle_state;
 
 		/*
 		 * Check if this CPU is idle or only has SCHED_IDLE tasks. For
@@ -164,6 +163,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu,
 		 * If @best == @curr then there's no need to compare them, but
 		 * cidx still needs to be changed to the other candidate slot.
 		 */
+		curr->cpu = cpu;
 		if (best == curr ||
 		    cass_cpu_better(curr, best, prev_cpu, sync)) {
 			best = curr;
