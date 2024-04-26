@@ -5588,6 +5588,7 @@ static void requeue_delayed_entity(struct sched_entity *se)
 			cfs_rq->nr_running++;
 		}
 	}
+	update_load_avg(cfs_rq, se, 0);
 	se->sched_delayed = 0;
 }
 
@@ -5802,6 +5803,7 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		update_curr(cfs_rq);
 		if (!entity_eligible(cfs_rq, se)) {
 			clear_buddies(cfs_rq, se);
+			update_load_avg(cfs_rq, se, 0);
 			se->sched_delayed = 1;
 			util_est_dequeue(&rq->cfs, p, true);
 			return false;
