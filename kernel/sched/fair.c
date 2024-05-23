@@ -8173,6 +8173,7 @@ pick_next_task_fair(struct rq *rq, struct task_struct *prev, struct rq_flags *rf
 	int new_tasks;
 
 again:
+	cfs_rq = &rq->cfs;
 	if (!cfs_rq->nr_running)
 		goto idle;
 
@@ -8220,6 +8221,10 @@ again:
 		}
 
 		se = pick_next_entity(cfs_rq);
+		if (unlikely(se->sched_delayed)) {
+			finish_delayed_task(rq, task_of(se));
+			goto again;
+		}
 		cfs_rq = group_cfs_rq(se);
 	} while (cfs_rq);
 
@@ -8255,15 +8260,20 @@ again:
 simple:
 #endif
 
-	put_prev_task(rq, prev);
-
+	/* Select a complete path before installing any group as current. */
 	do {
 		se = pick_next_entity(cfs_rq);
-		set_next_entity(cfs_rq, se);
+		if (unlikely(se->sched_delayed)) {
+			finish_delayed_task(rq, task_of(se));
+			goto again;
+		}
 		cfs_rq = group_cfs_rq(se);
 	} while (cfs_rq);
 
 	p = task_of(se);
+	put_prev_task(rq, prev);
+	for_each_sched_entity(se)
+		set_next_entity(cfs_rq_of(se), se);
 
 done: __maybe_unused;
 #ifdef CONFIG_SMP
