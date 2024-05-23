@@ -5572,7 +5572,22 @@ static inline void update_overutilized_status(struct rq *rq) { }
  */
 static void requeue_delayed_entity(struct sched_entity *se)
 {
+	struct cfs_rq *cfs_rq = cfs_rq_of(se);
+
 	SCHED_WARN_ON(!se->sched_delayed || !se->on_rq);
+	if (sched_feat(DELAY_ZERO)) {
+		update_entity_lag(cfs_rq, se);
+		if (se->vlag > 0) {
+			cfs_rq->nr_running--;
+			if (se != cfs_rq->curr)
+				__dequeue_entity(cfs_rq, se);
+			se->vlag = 0;
+			place_entity(cfs_rq, se, 0);
+			if (se != cfs_rq->curr)
+				__enqueue_entity(cfs_rq, se);
+			cfs_rq->nr_running++;
+		}
+	}
 	se->sched_delayed = 0;
 }
 
@@ -5759,6 +5774,8 @@ void finish_delayed_task(struct rq *rq, struct task_struct *p)
 		return;
 
 	dequeue_entities(rq, se, DEQUEUE_SLEEP | DEQUEUE_DELAYED);
+	if (sched_feat(DELAY_ZERO) && se->vlag > 0)
+		se->vlag = 0;
 	se->sched_delayed = 0;
 	hrtick_update(rq);
 	smp_store_release(&p->on_rq, 0);
