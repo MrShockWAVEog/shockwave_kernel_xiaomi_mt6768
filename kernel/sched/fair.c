@@ -5777,8 +5777,21 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 */
 	schedtune_dequeue_task(p, cpu_of(rq));
 
-	if (dequeue_entities(rq, se, flags) < 0)
-		return false;
+	if (sched_feat(DELAY_DEQUEUE) && task_sleep &&
+	    !(flags & (DEQUEUE_SPECIAL | DEQUEUE_DELAYED)) &&
+	    !IS_ENABLED(CONFIG_CFS_BANDWIDTH) && !IS_ENABLED(CONFIG_NUMA_BALANCING)) {
+		struct cfs_rq *cfs_rq = cfs_rq_of(se);
+
+		update_curr(cfs_rq);
+		if (!entity_eligible(cfs_rq, se)) {
+			clear_buddies(cfs_rq, se);
+			se->sched_delayed = 1;
+			util_est_dequeue(&rq->cfs, p, true);
+			return false;
+		}
+	}
+
+	dequeue_entities(rq, se, flags);
 
 	util_est_dequeue(&rq->cfs, p, task_sleep);
 	hrtick_update(rq);
