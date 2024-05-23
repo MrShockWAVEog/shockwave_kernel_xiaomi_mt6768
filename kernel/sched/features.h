@@ -22,6 +22,9 @@ SCHED_FEAT(RUN_TO_PARITY, true)
  */
 SCHED_FEAT(NEXT_BUDDY, false)
 
+/* Delay ineligible sleepers until their virtual lag recovers. */
+SCHED_FEAT(DELAY_DEQUEUE, false)
+
 /*
  * Consider buddies to be cache hot, decreases the likelyness of a
  * cache buddy being migrated away, increases cache locality.
