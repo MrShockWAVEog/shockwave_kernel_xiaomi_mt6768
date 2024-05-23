@@ -463,6 +463,7 @@ struct sched_entity {
 	struct rb_node			run_node;
 	u64				deadline;
 	u64				min_vruntime;
+	unsigned int			sched_delayed;
 
 	struct list_head		group_node;
 	unsigned int			on_rq;
