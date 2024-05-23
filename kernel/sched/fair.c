@@ -5739,6 +5739,20 @@ static int dequeue_entities(struct rq *rq, struct sched_entity *se, int flags)
 	return se ? 0 : 1;
 }
 
+void finish_delayed_task(struct rq *rq, struct task_struct *p)
+{
+	struct sched_entity *se = &p->se;
+
+	lockdep_assert_held(&rq->lock);
+	if (!se->sched_delayed)
+		return;
+
+	dequeue_entities(rq, se, DEQUEUE_SLEEP | DEQUEUE_DELAYED);
+	se->sched_delayed = 0;
+	hrtick_update(rq);
+	smp_store_release(&p->on_rq, 0);
+}
+
 static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 {
 	struct sched_entity *se = &p->se;
@@ -8032,6 +8046,14 @@ static void migrate_task_rq_fair(struct task_struct *p, int new_cpu)
 
 static void task_dead_fair(struct task_struct *p)
 {
+	if (p->se.sched_delayed) {
+		struct rq_flags rf;
+		struct rq *rq = task_rq_lock(p, &rf);
+
+		update_rq_clock(rq);
+		finish_delayed_task(rq, p);
+		task_rq_unlock(rq, p, &rf);
+	}
 	remove_entity_load_avg(&p->se);
 }
 #endif /* CONFIG_SMP */
