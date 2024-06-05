@@ -1032,6 +1032,9 @@ static inline void uclamp_rq_inc(struct rq *rq, struct task_struct *p)
 {
 	enum uclamp_id clamp_id;
 
+	if (p->se.sched_delayed)
+		return;
+
 	/*
 	 * Avoid any overhead until uclamp is actually used by the userspace.
 	 *
@@ -1055,6 +1058,9 @@ static inline void uclamp_rq_inc(struct rq *rq, struct task_struct *p)
 static inline void uclamp_rq_dec(struct rq *rq, struct task_struct *p)
 {
 	enum uclamp_id clamp_id;
+
+	if (p->se.sched_delayed)
+		return;
 
 	/*
 	 * Avoid any overhead until uclamp is actually used by the userspace.
@@ -1425,8 +1431,8 @@ static inline void enqueue_task(struct rq *rq, struct task_struct *p, int flags)
 		psi_enqueue(p, flags & ENQUEUE_WAKEUP);
 	}
 
-	uclamp_rq_inc(rq, p);
 	p->sched_class->enqueue_task(rq, p, flags);
+	uclamp_rq_inc(rq, p);
 }
 
 static inline bool dequeue_task(struct rq *rq, struct task_struct *p, int flags)
