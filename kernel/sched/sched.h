@@ -1727,6 +1727,7 @@ extern const u32		sched_prio_to_wmult[40];
 #endif
 #define ENQUEUE_INITIAL		0x100
 #define ENQUEUE_DELAYED		0x200
+#define DEQUEUE_SPECIAL		0x10
 #define DEQUEUE_DELAYED		0x200
 
 #define RETRY_TASK		((void *)-1UL)

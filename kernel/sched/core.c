@@ -4211,7 +4211,13 @@ static void __sched notrace __schedule(bool preempt)
 		if (unlikely(signal_pending_state(prev->state, prev))) {
 			prev->state = TASK_RUNNING;
 		} else {
-			block_task(rq, prev, DEQUEUE_NOCLOCK);
+			int flags = DEQUEUE_NOCLOCK;
+
+			/* Only ordinary interruptible user sleeps can be delayed. */
+			if (prev->state != TASK_INTERRUPTIBLE || prev->in_iowait ||
+			    (prev->flags & (PF_KTHREAD | PF_EXITING | PF_WQ_WORKER)))
+				flags |= DEQUEUE_SPECIAL;
+			block_task(rq, prev, flags);
 
 			/*
 			 * If a worker went to sleep, notify and ask workqueue
