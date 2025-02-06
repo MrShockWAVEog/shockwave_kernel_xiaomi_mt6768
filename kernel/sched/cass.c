@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (C) 2023-2024 Sultan Alsawaf <sultan@kerneltoast.com>.
+ * Copyright (C) 2023-2025 Sultan Alsawaf <sultan@kerneltoast.com>.
  */
 
 /**
@@ -31,6 +31,18 @@ static unsigned long cass_max_capacity(int cpu)
 
 	cap *= arch_scale_max_freq_capacity(NULL, cpu);
 	return max_t(unsigned long, cap >> SCHED_CAPACITY_SHIFT, 1);
+}
+
+static unsigned long cass_min_capacity(int cpu)
+{
+	struct em_perf_domain *pd = em_cpu_get(cpu);
+	unsigned long max_freq;
+
+	if (!pd || !pd->nr_cap_states)
+		return 0;
+	max_freq = pd->table[pd->nr_cap_states - 1].frequency;
+	return max_freq ? capacity_orig_of(cpu) * pd->table[0].frequency /
+			  max_freq : 0;
 }
 
 struct cass_cpu_cand {
@@ -187,13 +199,16 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu,
 		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
 		    available_idle_cpu(cpu)) {
 			/*
-			 * A non-idle candidate may be better when @p is uclamp
-			 * boosted. Otherwise, always prefer idle candidates.
+			 * A non-idle candidate may be better for energy
+			 * efficiency when @p is uclamp boosted above @curr's
+			 * minimum capacity, or when the only idle candidate
+			 * found so far is the prime CPU. Otherwise, prefer idle
+			 * candidates.
 			 */
-			if (!uc_min) {
+			if (!has_idle &&
+			    uc_min <= cass_min_capacity(cpu)) {
 				/* Discard any previous non-idle candidate */
-				if (!has_idle)
-					best = curr;
+				best = curr;
 				has_idle = true;
 			}
 
