@@ -506,7 +506,7 @@ struct cfs_rq {
 	u64			avg_load;
 
 	u64			exec_clock;
-	u64			min_vruntime;
+	u64			zero_vruntime;
 
 	struct rb_root_cached	tasks_timeline;
 
