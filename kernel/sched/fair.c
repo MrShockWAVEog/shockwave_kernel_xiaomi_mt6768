@@ -10683,11 +10683,15 @@ redo:
 		 * correctly treated as an imbalance.
 		 */
 		env.flags |= LBF_ALL_PINNED;
-		env.loop_max  = min(sysctl_sched_nr_migrate, busiest->nr_running);
-
 more_balance:
 		rq_lock_irqsave(busiest, &rf);
 		update_rq_clock(busiest);
+
+		if (!env.loop)
+			env.loop_max = min(sysctl_sched_nr_migrate,
+					   busiest->cfs.h_nr_running);
+		else
+			env.loop_max = min(env.loop_max, busiest->cfs.h_nr_running);
 
 		/*
 		 * cur_ld_moved - load moved in current iteration
