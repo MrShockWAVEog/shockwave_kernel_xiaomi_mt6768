@@ -3314,11 +3314,15 @@ static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
 {
 	bool curr = cfs_rq->curr == se;
 	u64 avruntime;
+	u64 vprot = 0;
 
 	if (se->on_rq) {
 		/* commit outstanding execution time */
 		update_curr(cfs_rq);
 		avruntime = avg_vruntime(cfs_rq);
+		if (curr && protect_slice(se))
+			vprot = div64_u64((se->vprot - se->vruntime) *
+					  se->load.weight, weight);
 		if (!curr)
 			__dequeue_entity(cfs_rq, se);
 		account_entity_dequeue(cfs_rq, se);
@@ -3328,6 +3332,8 @@ static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
 
 	if (se->on_rq) {
 		reweight_eevdf(se, avruntime, weight);
+		if (curr)
+			se->vprot = se->vruntime + vprot;
 	} else {
 		/*
 		 * Because we keep se->vlag = V - v_i, while: lag_i = w_i*(V - v_i),
