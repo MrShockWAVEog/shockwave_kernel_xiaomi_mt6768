@@ -661,11 +661,20 @@ static s64 entity_lag(u64 avruntime, struct sched_entity *se)
 	return clamp(vlag, -limit, limit);
 }
 
-static void update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
+static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	SCHED_WARN_ON(!se->on_rq);
+	s64 vlag = entity_lag(avg_vruntime(cfs_rq), se);
+	bool changed;
 
-	se->vlag = entity_lag(avg_vruntime(cfs_rq), se);
+	SCHED_WARN_ON(!se->on_rq);
+	if (se->sched_delayed) {
+		vlag = max(vlag, se->vlag);
+		if (sched_feat(DELAY_ZERO))
+			vlag = min_t(s64, vlag, 0);
+	}
+	changed = vlag != se->vlag;
+	se->vlag = vlag;
+	return changed;
 }
 
 /*
@@ -5676,18 +5685,14 @@ static void requeue_delayed_entity(struct sched_entity *se)
 	struct cfs_rq *cfs_rq = cfs_rq_of(se);
 
 	SCHED_WARN_ON(!se->sched_delayed || !se->on_rq);
-	if (sched_feat(DELAY_ZERO)) {
-		update_entity_lag(cfs_rq, se);
-		if (se->vlag > 0) {
-			cfs_rq->nr_running--;
-			if (se != cfs_rq->curr)
-				__dequeue_entity(cfs_rq, se);
-			se->vlag = 0;
-			place_entity(cfs_rq, se, 0);
-			if (se != cfs_rq->curr)
-				__enqueue_entity(cfs_rq, se);
-			cfs_rq->nr_running++;
-		}
+	if (update_entity_lag(cfs_rq, se)) {
+		cfs_rq->nr_running--;
+		if (se != cfs_rq->curr)
+			__dequeue_entity(cfs_rq, se);
+		place_entity(cfs_rq, se, 0);
+		if (se != cfs_rq->curr)
+			__enqueue_entity(cfs_rq, se);
+		cfs_rq->nr_running++;
 	}
 	update_load_avg(cfs_rq, se, 0);
 	se->sched_delayed = 0;
@@ -5923,6 +5928,7 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		if (!entity_eligible(cfs_rq, se)) {
 			clear_buddies(cfs_rq, se);
 			update_load_avg(cfs_rq, se, 0);
+			update_entity_lag(cfs_rq, se);
 			se->sched_delayed = 1;
 			util_est_dequeue(&rq->cfs, p, true);
 			return false;
