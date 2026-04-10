@@ -982,7 +982,7 @@ static struct sched_entity *__pick_eevdf(struct cfs_rq *cfs_rq, bool protect)
 	if (curr && (!curr->on_rq || !entity_eligible(cfs_rq, curr)))
 		curr = NULL;
 
-	if (sched_feat(NEXT_BUDDY) && cfs_rq->next &&
+	if (sched_feat(NEXT_BUDDY) && protect && cfs_rq->next &&
 	    !cfs_rq->next->sched_delayed && entity_eligible(cfs_rq, cfs_rq->next))
 		return cfs_rq->next;
 
@@ -8405,6 +8405,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 preempt:
 	cancel_protect_slice(se);
 	if (do_preempt_short) {
+		clear_buddies(cfs_rq, se);
 		if (sched_feat(NEXT_BUDDY))
 			set_short_buddy(cfs_rq, pse);
 	}
