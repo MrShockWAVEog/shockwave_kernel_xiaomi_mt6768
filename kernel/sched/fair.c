@@ -8254,6 +8254,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	struct task_struct *curr = rq->curr;
 	struct sched_entity *se = &curr->se, *pse = &p->se;
 	struct cfs_rq *cfs_rq = task_cfs_rq(curr);
+	struct sched_entity *next;
 	bool do_preempt_short = false;
 
 	if (unlikely(se == pse))
@@ -8313,7 +8314,13 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	/*
 	 * If @p has become the most eligible task, force preemption.
 	 */
-	if (__pick_eevdf(cfs_rq, !do_preempt_short) == pse)
+	for (;;) {
+		next = __pick_eevdf(cfs_rq, !do_preempt_short);
+		if (!next || !next->sched_delayed)
+			break;
+		finish_delayed_task(rq, task_of(next));
+	}
+	if (next == pse)
 		goto preempt;
 
 	if (sched_feat(RUN_TO_PARITY) && do_preempt_short)
