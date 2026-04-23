@@ -663,8 +663,8 @@ static s64 entity_lag(u64 avruntime, struct sched_entity *se)
 
 static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	s64 vlag = entity_lag(avg_vruntime(cfs_rq), se);
-	bool changed;
+	u64 avruntime = avg_vruntime(cfs_rq);
+	s64 vlag = entity_lag(avruntime, se);
 
 	SCHED_WARN_ON(!se->on_rq);
 	if (se->sched_delayed) {
@@ -672,9 +672,8 @@ static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
 		if (sched_feat(DELAY_ZERO))
 			vlag = min_t(s64, vlag, 0);
 	}
-	changed = vlag != se->vlag;
 	se->vlag = vlag;
-	return changed;
+	return avruntime - vlag != se->vruntime;
 }
 
 /*
