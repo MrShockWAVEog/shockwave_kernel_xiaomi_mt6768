@@ -8342,7 +8342,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 			break;
 		finish_delayed_task(rq, task_of(next));
 	}
-	if (next == pse)
+	if (next == pse || (do_preempt_short && entity_eligible(cfs_rq, pse)))
 		goto preempt;
 
 	if (sched_feat(RUN_TO_PARITY) && do_preempt_short)
@@ -8351,8 +8351,8 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	return;
 
 preempt:
+	cancel_protect_slice(se);
 	if (do_preempt_short) {
-		cancel_protect_slice(se);
 		if (sched_feat(NEXT_BUDDY))
 			set_short_buddy(cfs_rq, pse);
 	}
