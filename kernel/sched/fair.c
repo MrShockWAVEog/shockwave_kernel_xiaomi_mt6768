@@ -8317,7 +8317,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 	struct sched_entity *next;
 	bool do_preempt_short = false;
 
-	if (unlikely(se == pse))
+	if (unlikely(se == pse || pse->sched_delayed))
 		return;
 
 	/*
