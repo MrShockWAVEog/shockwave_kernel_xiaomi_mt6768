@@ -4522,10 +4522,10 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		if (curr && curr->on_rq)
 			load += scale_load_down(curr->load.weight);
 
-		lag *= load + scale_load_down(se->load.weight);
 		if (WARN_ON_ONCE(!load))
 			load = 1;
-		lag = div_s64(lag, load);
+		/* Avoid multiplying lag by the entire runqueue weight. */
+		lag += div64_long(lag * scale_load_down(se->load.weight), load);
 	}
 
 	se->vruntime = vruntime - lag;
