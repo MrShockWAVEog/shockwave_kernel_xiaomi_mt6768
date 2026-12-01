@@ -25,8 +25,9 @@
 #define PAD_SIZE 16
 #define FILL_CHAR '$'
 
-KSTM_MODULE_GLOBALS();
-
+static unsigned total_tests __initdata;
+static unsigned failed_tests __initdata;
+static unsigned skipped_tests __initdata;
 static char *test_buffer __initdata;
 static char *alloced_buffer __initdata;
 
@@ -648,6 +649,9 @@ test_printf_init(void)
 	test_pointer();
 
 	kfree(alloced_buffer);
+
+	if (skipped_tests)
+		pr_info("skipped %u tests\n", skipped_tests);
 
 	if (failed_tests == 0)
 		pr_info("all %u tests passed\n", total_tests);
