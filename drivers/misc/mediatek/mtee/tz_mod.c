@@ -27,7 +27,7 @@
 #include <linux/of_platform.h>
 #include <linux/of_irq.h>
 #include <linux/completion.h>
-#include <mt-plat/mtk_cmo.h>
+#include <asm/cacheflush.h>
 
 #include "trustzone/kree/tz_mod.h"
 #include "trustzone/kree/mem.h"
@@ -287,8 +287,8 @@ static long _map_user_pages(struct MTIOMMU_PIN_RANGE_T *pinRange,
 	if (!(vma->vm_flags & (VM_IO | VM_PFNMAP))) {
 		pinRange->isPage = 1;
 #if defined(CONFIG_MTEE_CMA_SECURE_MEMORY)
-		res = get_user_pages_durable(uaddr, nr_pages, gup_flags,
-					pages, NULL);
+		res = get_user_pages(uaddr, nr_pages,
+					gup_flags | FOLL_LONGTERM, pages, NULL);
 #else
 		res = get_user_pages(uaddr, nr_pages, gup_flags,
 					pages, NULL);
@@ -1380,8 +1380,8 @@ int KREE_ServGetChunkmemPool(u32 op,
 	}
 
 	secure_size = cma_get_size(tz_cma);
-	secure_pages = cma_alloc_large(tz_cma, secure_size/SZ_4K,
-					get_order(SZ_1M));
+	secure_pages = cma_alloc(tz_cma, secure_size/SZ_4K,
+					get_order(SZ_1M), false);
 	if (secure_pages == NULL) {
 		pr_warn("%s() cma_alloc() failed!\n", __func__);
 		return TZ_RESULT_ERROR_OUT_OF_MEMORY;
@@ -1393,7 +1393,7 @@ int KREE_ServGetChunkmemPool(u32 op,
 			chunkmem->chunkmem_pa, secure_size);
 
 	/* flush cache to avoid writing secure memory after allocation. */
-	smp_inner_dcache_flush_all();
+	__flush_dcache_area(page_address(secure_pages), secure_size);
 
 	return TZ_RESULT_SUCCESS;
 }
