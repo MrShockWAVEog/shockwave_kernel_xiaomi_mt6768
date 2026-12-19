@@ -1154,6 +1154,15 @@ config SCHED_AUTOGROUP
 	  desktop applications.  Task group autogeneration is currently based
 	  upon task session.
 
+config EEVDF_DELAY_DEQUEUE
+	bool "Experimental EEVDF delayed dequeue"
+	depends on SMP && !CFS_BANDWIDTH && !NUMA_BALANCING
+	help
+	  Keep ineligible interruptible user tasks on the fair runqueue
+	  until their lag is recovered or they wake up. Only leaf tasks
+	  participate. Leave disabled unless testing sleep and migration
+	  accounting on MT6768.
+
 config SCHED_TUNE
 	bool "Boosting for CFS tasks (EXPERIMENTAL)"
 	depends on !UCLAMP_TASK
