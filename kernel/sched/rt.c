@@ -1483,6 +1483,10 @@ select_task_rq_rt(struct task_struct *p, int cpu, int sd_flag, int flags,
 	 * requirement of the task - which is only important on heterogeneous
 	 * systems like big.LITTLE.
 	 */
+	test = curr &&
+	       unlikely(rt_task(curr)) &&
+	       (curr->nr_cpus_allowed < 2 || curr->prio <= p->prio);
+
 #ifdef CONFIG_MTK_SCHED_INTEROP
 	/*
 	 * If the task is allowed to put more than one CPU.
@@ -1491,10 +1495,6 @@ select_task_rq_rt(struct task_struct *p, int cpu, int sd_flag, int flags,
 	 */
 	if ((p->nr_cpus_allowed > 1)) {
 #else
-	test = curr &&
-	       unlikely(rt_task(curr)) &&
-	       (curr->nr_cpus_allowed < 2 || curr->prio <= p->prio);
-
 	if (test || !rt_task_fits_capacity(p, cpu)) {
 #endif
 		int target = find_lowest_rq(p);
