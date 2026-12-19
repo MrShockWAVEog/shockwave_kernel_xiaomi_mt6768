@@ -3418,6 +3418,11 @@ static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
 		 * we need to scale se->vlag when w_i changes.
 		 */
 		se->vlag = div_s64(se->vlag * se->load.weight, weight);
+
+		/* Preserve remaining service across a dequeue and nice change. */
+		if (se->rel_deadline)
+			se->deadline = div64_long((s64)se->deadline *
+						  se->load.weight, weight);
 	}
 
 	se->runnable_weight = runnable;
