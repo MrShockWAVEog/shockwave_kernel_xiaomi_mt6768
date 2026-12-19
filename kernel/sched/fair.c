@@ -4660,7 +4660,8 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 	 *     of its group cfs_rq.
 	 */
 	update_load_avg(cfs_rq, se, UPDATE_TG);
-	dequeue_runnable_load_avg(cfs_rq, se);
+	if (!se->sched_delayed)
+		dequeue_runnable_load_avg(cfs_rq, se);
 
 	update_stats_dequeue(cfs_rq, se, flags);
 
@@ -5757,6 +5758,7 @@ static void requeue_delayed_entity(struct sched_entity *se)
 		cfs_rq->nr_running++;
 	}
 	update_load_avg(cfs_rq, se, 0);
+	enqueue_runnable_load_avg(cfs_rq, se);
 	se->sched_delayed = 0;
 }
 
@@ -5991,6 +5993,7 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 			clear_buddies(cfs_rq, se);
 			update_load_avg(cfs_rq, se, 0);
 			update_entity_lag(cfs_rq, se);
+			dequeue_runnable_load_avg(cfs_rq, se);
 			se->sched_delayed = 1;
 			util_est_dequeue(&rq->cfs, p, true);
 			return false;
