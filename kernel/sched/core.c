@@ -1676,6 +1676,11 @@ static struct rq *__migrate_task(struct rq *rq, struct rq_flags *rf,
 		return rq;
 
 	update_rq_clock(rq);
+	if (unlikely(p->se.sched_delayed)) {
+		finish_delayed_task(rq, p);
+		p->wake_cpu = dest_cpu;
+		return rq;
+	}
 	rq = move_queued_task(rq, rf, p, dest_cpu);
 
 	return rq;
@@ -1742,6 +1747,8 @@ void do_set_cpus_allowed(struct task_struct *p, const struct cpumask *new_mask)
 
 	lockdep_assert_held(&p->pi_lock);
 
+	if (unlikely(p->se.sched_delayed))
+		finish_delayed_task(rq, p);
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 
@@ -4595,6 +4602,8 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 		queue_flag &= ~DEQUEUE_MOVE;
 
 	prev_class = p->sched_class;
+	if (unlikely(p->se.sched_delayed))
+		finish_delayed_task(rq, p);
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 	if (queued)
@@ -4683,6 +4692,8 @@ void set_user_nice(struct task_struct *p, long nice)
 		p->static_prio = NICE_TO_PRIO(nice);
 		goto out_unlock;
 	}
+	if (unlikely(p->se.sched_delayed))
+		finish_delayed_task(rq, p);
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 	if (queued)
@@ -5138,6 +5149,8 @@ change:
 			queue_flags &= ~DEQUEUE_MOVE;
 	}
 
+	if (unlikely(p->se.sched_delayed))
+		finish_delayed_task(rq, p);
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 	if (queued)
@@ -6360,6 +6373,8 @@ void sched_setnuma(struct task_struct *p, int nid)
 	struct rq *rq;
 
 	rq = task_rq_lock(p, &rf);
+	if (unlikely(p->se.sched_delayed))
+		finish_delayed_task(rq, p);
 	queued = task_on_rq_queued(p);
 	running = task_current(rq, p);
 
@@ -6441,7 +6456,7 @@ static struct task_struct fake_task = {
 static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 {
 	struct rq *rq = dead_rq;
-	struct task_struct *next, *stop = rq->stop;
+	struct task_struct *p, *tmp, *next, *stop = rq->stop;
 	struct rq_flags orf = *rf;
 	int dest_cpu;
 
@@ -6462,6 +6477,11 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 	 * value of rq->clock[_task]
 	 */
 	update_rq_clock(rq);
+
+	/* A delayed sleeper must never be selected by the stopper. */
+	list_for_each_entry_safe(p, tmp, &rq->cfs_tasks, se.group_node)
+		if (p->se.sched_delayed)
+			finish_delayed_task(rq, p);
 
 	for (;;) {
 		/*
@@ -7267,6 +7287,8 @@ void sched_move_task(struct task_struct *tsk)
 	update_rq_clock(rq);
 
 	running = task_current(rq, tsk);
+	if (unlikely(tsk->se.sched_delayed))
+		finish_delayed_task(rq, tsk);
 	queued = task_on_rq_queued(tsk);
 
 	if (queued)
