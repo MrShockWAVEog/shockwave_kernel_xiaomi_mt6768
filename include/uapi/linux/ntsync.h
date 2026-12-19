@@ -8,6 +8,7 @@
 #ifndef __LINUX_NTSYNC_H
 #define __LINUX_NTSYNC_H
 
+#include <linux/ioctl.h>
 #include <linux/types.h>
 
 struct ntsync_sem_args {
@@ -40,20 +41,20 @@ struct ntsync_wait_args {
 
 #define NTSYNC_MAX_WAIT_COUNT 64
 
-#define NTSYNC_IOC_CREATE_SEM		_IOW ('N', 0x80, struct ntsync_sem_args)
+#define NTSYNC_IOC_CREATE_SEM		_IOW('N', 0x80, struct ntsync_sem_args)
 #define NTSYNC_IOC_WAIT_ANY		_IOWR('N', 0x82, struct ntsync_wait_args)
 #define NTSYNC_IOC_WAIT_ALL		_IOWR('N', 0x83, struct ntsync_wait_args)
-#define NTSYNC_IOC_CREATE_MUTEX		_IOW ('N', 0x84, struct ntsync_mutex_args)
-#define NTSYNC_IOC_CREATE_EVENT		_IOW ('N', 0x87, struct ntsync_event_args)
+#define NTSYNC_IOC_CREATE_MUTEX		_IOW('N', 0x84, struct ntsync_mutex_args)
+#define NTSYNC_IOC_CREATE_EVENT		_IOW('N', 0x87, struct ntsync_event_args)
 
 #define NTSYNC_IOC_SEM_RELEASE		_IOWR('N', 0x81, __u32)
 #define NTSYNC_IOC_MUTEX_UNLOCK		_IOWR('N', 0x85, struct ntsync_mutex_args)
-#define NTSYNC_IOC_MUTEX_KILL		_IOW ('N', 0x86, __u32)
-#define NTSYNC_IOC_EVENT_SET		_IOR ('N', 0x88, __u32)
-#define NTSYNC_IOC_EVENT_RESET		_IOR ('N', 0x89, __u32)
-#define NTSYNC_IOC_EVENT_PULSE		_IOR ('N', 0x8a, __u32)
-#define NTSYNC_IOC_SEM_READ		_IOR ('N', 0x8b, struct ntsync_sem_args)
-#define NTSYNC_IOC_MUTEX_READ		_IOR ('N', 0x8c, struct ntsync_mutex_args)
-#define NTSYNC_IOC_EVENT_READ		_IOR ('N', 0x8d, struct ntsync_event_args)
+#define NTSYNC_IOC_MUTEX_KILL		_IOW('N', 0x86, __u32)
+#define NTSYNC_IOC_EVENT_SET		_IOR('N', 0x88, __u32)
+#define NTSYNC_IOC_EVENT_RESET		_IOR('N', 0x89, __u32)
+#define NTSYNC_IOC_EVENT_PULSE		_IOR('N', 0x8a, __u32)
+#define NTSYNC_IOC_SEM_READ		_IOR('N', 0x8b, struct ntsync_sem_args)
+#define NTSYNC_IOC_MUTEX_READ		_IOR('N', 0x8c, struct ntsync_mutex_args)
+#define NTSYNC_IOC_EVENT_READ		_IOR('N', 0x8d, struct ntsync_event_args)
 
 #endif
