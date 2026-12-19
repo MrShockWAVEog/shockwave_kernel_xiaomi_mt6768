@@ -31,7 +31,11 @@ SCHED_FEAT(PREEMPT_SHORT, true)
 SCHED_FEAT(NEXT_BUDDY, false)
 
 /* Delay ineligible sleepers until their virtual lag recovers. */
+#ifdef CONFIG_EEVDF_DELAY_DEQUEUE
+SCHED_FEAT(DELAY_DEQUEUE, true)
+#else
 SCHED_FEAT(DELAY_DEQUEUE, false)
+#endif
 SCHED_FEAT(DELAY_ZERO, true)
 
 /*
