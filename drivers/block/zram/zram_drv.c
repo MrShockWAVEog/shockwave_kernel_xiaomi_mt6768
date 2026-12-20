@@ -1070,8 +1070,12 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 			    zram_auto_cold(zram, index) &&
 			    zram_get_handle(zram, index) == old) {
 				mem = zs_map_object(zram->mem_pool, old, ZS_MM_RO);
-				if (!memcmp(mem, raw, PAGE_SIZE))
+				if (!memcmp(mem, raw, PAGE_SIZE)) {
 					zram_auto_forget(zram, index);
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+					atomic64_inc(&zram->auto_recomp.skip_incompressible);
+#endif
+				}
 				zs_unmap_object(zram->mem_pool, old);
 			}
 			zram_slot_unlock(zram, index);
@@ -1136,14 +1140,21 @@ static void zram_auto_worker(struct work_struct *work)
 	void *raw, *encoded;
 	int ret;
 
+	atomic64_inc(&a->runs);
 	if (!atomic_long_read(&a->pending))
 		return;
 	/* Never wait behind manual recompression, reset or writeback. */
 	if (!down_write_trylock(&zram->init_lock)) {
 		atomic64_inc(&a->skipped);
+		atomic64_inc(&a->skip_lock);
 		goto rearm;
 	}
-	if (zram_auto_loaded(a) || zram_auto_busy()) {
+	if (zram_auto_busy(a)) {
+		atomic64_inc(&a->skipped);
+		goto unlock;
+	}
+	if (zram_auto_loaded(a)) {
+		atomic64_inc(&a->skip_busy);
 		atomic64_inc(&a->skipped);
 		goto unlock;
 	}
@@ -1165,8 +1176,10 @@ static void zram_auto_worker(struct work_struct *work)
 
 		if (ktime_get_ns() - start >= (u64)a->budget_ms * NSEC_PER_MSEC ||
 		    task_sched_runtime(current) - runtime >=
-		    (u64)a->cpu_us * NSEC_PER_USEC || need_resched())
+		    (u64)a->cpu_us * NSEC_PER_USEC || need_resched()) {
+			atomic64_inc(&a->budget_exhausted);
 			break;
+		}
 
 		index = a->cursor;
 		if (a->candidates)
@@ -1184,19 +1197,28 @@ static void zram_auto_worker(struct work_struct *work)
 		if (index == end)
 			continue;
 		visited++;
-		if (!zram_slot_trylock(zram, index))
+		atomic64_inc(&a->scanned);
+		if (!zram_slot_trylock(zram, index)) {
+			atomic64_inc(&a->skip_lock);
+			atomic64_inc(&a->skipped);
 			continue;
+		}
 		if (!zram_auto_cold(zram, index)) {
+			if (zram_test_flag(zram, index, ZRAM_IDLE))
+				atomic64_inc(&a->skip_reserved);
+			else if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
+				atomic64_inc(&a->skip_recent);
 			zram_slot_unlock(zram, index);
 			atomic64_inc(&a->skipped);
 			continue;
 		}
 		zram_slot_unlock(zram, index);
-		if (zram_auto_busy()) {
+		if (zram_auto_busy(a)) {
 			atomic64_inc(&a->skipped);
 			break;
 		}
 		attempts++;
+		atomic64_inc(&a->attempted);
 		ret = zram_retry_slot(zram, index, false, raw, encoded, true);
 		if (ret < 0) {
 			atomic64_inc(&a->failed);
@@ -2260,7 +2282,28 @@ AUTO_STAT(pages);
 AUTO_STAT(saved);
 AUTO_STAT(skipped);
 AUTO_STAT(failed);
+AUTO_STAT(runs);
+AUTO_STAT(scanned);
+AUTO_STAT(attempted);
+AUTO_STAT(skip_busy);
+AUTO_STAT(skip_screen);
+AUTO_STAT(skip_thermal);
+AUTO_STAT(skip_memory);
+AUTO_STAT(skip_recent);
+AUTO_STAT(skip_reserved);
+AUTO_STAT(skip_lock);
+AUTO_STAT(skip_incompressible);
+AUTO_STAT(budget_exhausted);
 #undef AUTO_STAT
+
+static ssize_t auto_recomp_pending_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct zram_auto *a = &dev_to_zram(dev)->auto_recomp;
+
+	return sysfs_emit(buf, "%ld\n", atomic_long_read(&a->pending));
+}
+static DEVICE_ATTR_RO(auto_recomp_pending);
 #endif
 
 static struct attribute *zram_disk_attrs[] = {
@@ -2275,6 +2318,19 @@ static struct attribute *zram_disk_attrs[] = {
 	&dev_attr_auto_recomp_saved.attr,
 	&dev_attr_auto_recomp_skipped.attr,
 	&dev_attr_auto_recomp_failed.attr,
+	&dev_attr_auto_recomp_runs.attr,
+	&dev_attr_auto_recomp_scanned.attr,
+	&dev_attr_auto_recomp_attempted.attr,
+	&dev_attr_auto_recomp_skip_busy.attr,
+	&dev_attr_auto_recomp_skip_screen.attr,
+	&dev_attr_auto_recomp_skip_thermal.attr,
+	&dev_attr_auto_recomp_skip_memory.attr,
+	&dev_attr_auto_recomp_skip_recent.attr,
+	&dev_attr_auto_recomp_skip_reserved.attr,
+	&dev_attr_auto_recomp_skip_lock.attr,
+	&dev_attr_auto_recomp_skip_incompressible.attr,
+	&dev_attr_auto_recomp_budget_exhausted.attr,
+	&dev_attr_auto_recomp_pending.attr,
 #endif
 	&dev_attr_disksize.attr,
 	&dev_attr_initstate.attr,

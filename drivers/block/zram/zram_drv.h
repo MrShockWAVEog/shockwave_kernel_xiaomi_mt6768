@@ -115,6 +115,18 @@ struct zram_auto {
 	atomic64_t saved;
 	atomic64_t skipped;
 	atomic64_t failed;
+	atomic64_t runs;
+	atomic64_t scanned;
+	atomic64_t attempted;
+	atomic64_t skip_busy;
+	atomic64_t skip_screen;
+	atomic64_t skip_thermal;
+	atomic64_t skip_memory;
+	atomic64_t skip_recent;
+	atomic64_t skip_reserved;
+	atomic64_t skip_lock;
+	atomic64_t skip_incompressible;
+	atomic64_t budget_exhausted;
 	u64 last_idle;
 	u64 last_time;
 	unsigned int last_cpus;

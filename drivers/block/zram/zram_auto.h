@@ -175,23 +175,36 @@ static void zram_auto_destroy(struct zram *zram)
 	a->enabled = true;
 }
 
-static bool zram_auto_busy(void)
+static bool zram_auto_busy(struct zram_auto *a)
 {
 #ifdef CONFIG_MACH_MT6768
-	if (!READ_ONCE(zram_screen_off) ||
-	    apthermolmt_get_cpu_power_limit() != INT_MAX ||
-	    apthermolmt_get_gpu_power_limit() != INT_MAX)
+	if (!READ_ONCE(zram_screen_off)) {
+		atomic64_inc(&a->skip_screen);
 		return true;
+	}
+	if (apthermolmt_get_cpu_power_limit() != INT_MAX ||
+	    apthermolmt_get_gpu_power_limit() != INT_MAX) {
+		atomic64_inc(&a->skip_thermal);
+		return true;
+	}
 #endif
 #ifdef CONFIG_FREEZER
 	if (READ_ONCE(pm_freezing) || READ_ONCE(pm_nosig_freezing))
-		return true;
+		goto busy;
 #endif
 	/* The workqueue thread itself is counted in nr_running(). */
-	return system_state != SYSTEM_RUNNING ||
-	       nr_running() > 1 + max_t(unsigned int, 1, num_online_cpus() / 4) ||
-	       si_mem_available() < max_t(long, totalram_pages / 10,
-					  SZ_32M >> PAGE_SHIFT);
+	if (system_state != SYSTEM_RUNNING ||
+	       nr_running() > 1 + max_t(unsigned int, 1, num_online_cpus() / 4))
+		goto busy;
+	if (si_mem_available() < max_t(long, totalram_pages / 10,
+					  SZ_32M >> PAGE_SHIFT)) {
+		atomic64_inc(&a->skip_memory);
+		return true;
+	}
+	return false;
+busy:
+	atomic64_inc(&a->skip_busy);
+	return true;
 }
 
 static bool zram_auto_loaded(struct zram_auto *a)
