@@ -8188,7 +8188,23 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 	int sync = (wake_flags & WF_SYNC) && !(current->flags & PF_EXITING);
 
 	if (sd_flag & SD_BALANCE_WAKE) {
+#ifdef CONFIG_SCHED_CASS_PRIMARY
+		bool primary = !(p->flags & PF_KTHREAD) &&
+			       !uclamp_latency_sensitive(p);
+#endif
 		record_wakee(p);
+
+#ifdef CONFIG_SCHED_CASS_PRIMARY
+		if (primary) {
+			rcu_read_lock();
+			new_cpu = cass_select_task_rq_fair(p, prev_cpu, wake_flags);
+			rcu_read_unlock();
+			if (new_cpu >= 0 && cpu_active(new_cpu) &&
+			    cpumask_test_cpu(new_cpu, &p->cpus_allowed))
+				return new_cpu;
+			new_cpu = prev_cpu;
+		}
+#endif
 
 		if (static_branch_unlikely(&sched_energy_present)) {
 			if (uclamp_latency_sensitive(p) && !sched_feat(EAS_PREFER_IDLE) && !sync)
@@ -8201,7 +8217,10 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 		}
 
 #ifdef CONFIG_SCHED_CASS
-		/* Keep MTK EAS and latency-sensitive placement above. */
+#ifdef CONFIG_SCHED_CASS_PRIMARY
+		if (primary)
+			goto sd_loop;
+#endif
 		if (!(p->flags & PF_KTHREAD)) {
 			rcu_read_lock();
 			new_cpu = cass_select_task_rq_fair(p, prev_cpu, wake_flags);

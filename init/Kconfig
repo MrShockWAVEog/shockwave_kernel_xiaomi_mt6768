@@ -1171,6 +1171,14 @@ config SCHED_CASS
 	  their lowest P-state necessary to satisfy the overall load at any
 	  given moment.
 
+config SCHED_CASS_PRIMARY
+	bool "Try CASS before energy-aware placement on ordinary wakes"
+	depends on SCHED_CASS && MTK_SCHED_EXTENSION
+	help
+	  Rank active CPUs using CASS first for normal user task wakeups.
+	  Keep MTK placement for latency-sensitive tasks and as a fallback.
+	  This option does not change RT placement.
+
 config SCHED_AUTOGROUP
 	bool "Automatic process group scheduling"
 	select CGROUPS

@@ -208,6 +208,10 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu,
 		struct cpuidle_state *idle_state;
 		struct rq *rq = cpu_rq(cpu);
 
+		if (IS_ENABLED(CONFIG_SCHED_CASS_PRIMARY) && !rt &&
+		    (!cpu_online(cpu) || !housekeeping_cpu(cpu, HK_FLAG_DOMAIN)))
+			continue;
+
 		/* Get the original, maximum _possible_ capacity of this CPU */
 		curr->cap_orig = max_t(unsigned long, capacity_orig_of(cpu), 1);
 
