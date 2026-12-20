@@ -200,7 +200,7 @@ static void zram_auto_adjust(struct zram_auto *a, unsigned int successes,
 	    atomic_long_read(&a->pending) < 2 * batch) {
 		a->full_passes = 0;
 		if (limited || a->dry_passes >= 3)
-			batch = max(1U, batch / 2);
+			batch = max(limited ? 1U : min(batch, 8U), batch / 2);
 	} else if (++a->full_passes >= 2) {
 		a->full_passes = 0;
 		batch = min(64U, batch * 2);

@@ -1152,6 +1152,17 @@ static void zram_auto_worker(struct work_struct *work)
 		goto rearm;
 	}
 	loaded = zram_auto_loaded(a);
+#ifdef CONFIG_MACH_MT6768
+	/* A lit screen says nothing about the next idle batch's CPU cost. */
+	if (!READ_ONCE(zram_screen_off)) {
+		atomic64_inc(&a->skip_screen);
+		atomic64_inc(&a->skipped);
+		a->full_passes = 0;
+		WRITE_ONCE(a->dry_passes, min(6U, a->dry_passes + 1));
+		WRITE_ONCE(a->effective_batch, min(8U, a->effective_batch));
+		goto release;
+	}
+#endif
 	if (zram_auto_busy(a)) {
 		atomic64_inc(&a->skipped);
 		goto unlock;
@@ -1247,6 +1258,9 @@ free:
 	kfree(raw);
 unlock:
 	zram_auto_adjust(a, successes, limited, visited != 0);
+#ifdef CONFIG_MACH_MT6768
+release:
+#endif
 	up_write(&zram->init_lock);
 rearm:
 	zram_auto_queue(a);
