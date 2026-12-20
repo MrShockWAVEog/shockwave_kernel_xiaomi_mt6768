@@ -23,6 +23,9 @@
  */
 
 #include "cgroup-internal.h"
+#ifdef CONFIG_CPUSET_ASSIST
+#include <linux/arch_topology.h>
+#endif
 #include <linux/cpu.h>
 #include <linux/cpumask.h>
 #include <linux/cpuset.h>
@@ -959,6 +962,24 @@ static void update_cpumasks_hier(struct cpuset *cs, struct cpumask *new_cpus)
 }
 
 #ifdef CONFIG_CPUSET_ASSIST
+/* Apply the profile only when CPU numbering matches the MT6768 OPPs. */
+static bool cpuset_assist_topology(void)
+{
+	unsigned long little, big;
+	int cpu;
+
+	if (nr_cpu_ids != 8 || num_possible_cpus() != 8)
+		return false;
+	little = topology_get_cpu_scale(NULL, 0);
+	big = topology_get_cpu_scale(NULL, 6);
+	if (!little || little >= big)
+		return false;
+	for_each_possible_cpu(cpu)
+		if (topology_get_cpu_scale(NULL, cpu) != (cpu < 6 ? little : big))
+			return false;
+	return true;
+}
+
 static void cpuset_assist(struct cpuset *cs, struct cpumask *requested)
 {
 	static const struct {
@@ -976,8 +997,18 @@ static void cpuset_assist(struct cpuset *cs, struct cpumask *requested)
 	cpumask_t mask;
 	int i;
 
-	if (is_in_v2_mode() || parent_cs(cs) != &top_cpuset ||
-	    !is_global_init(current) || cpumask_empty(requested))
+	/*
+	 * Android forces v2 effective-mask semantics even on legacy mounts.
+	 * Check the controller hierarchy separately. Only seed an unused
+	 * group on init's initial unrestricted write.
+	 */
+	if (cgroup_subsys_on_dfl(cpuset_cgrp_subsys) ||
+	    (cpuset_cgrp_subsys.root->flags & CGRP_ROOT_CPUSET_V2_MODE) ||
+	    parent_cs(cs) != &top_cpuset || !is_global_init(current) ||
+	    !cpumask_empty(cs->cpus_requested) ||
+	    !cpumask_equal(requested, cpu_possible_mask) ||
+	    cs->attach_in_progress || cgroup_is_populated(cs->css.cgroup) ||
+	    css_has_online_children(&cs->css) || !cpuset_assist_topology())
 		return;
 
 	if (cgroup_name(cs->css.cgroup, name, sizeof(name)) < 0)
