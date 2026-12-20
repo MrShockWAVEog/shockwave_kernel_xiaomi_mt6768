@@ -17,11 +17,8 @@
  * Upper this line, this part is controlled by CC/CQ. DO NOT MODIFY!!
  *============================================================================
  ****************************************************************************/
-#include <linux/gpio.h>
 #include <linux/videodev2.h>
 #include <linux/i2c.h>
-#include <linux/of.h>
-#include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/delay.h>
 #include <linux/cdev.h>
@@ -46,7 +43,6 @@
 
 static DEFINE_SPINLOCK(imgsensor_drv_lock);
 static kal_bool OV2680_sunny_DuringTestPattern = KAL_FALSE;
-static int led_gpio = -1;
 
 static struct imgsensor_info_struct imgsensor_info = {
     .sensor_id = OV2680_SUNNY_SENSOR_ID,        //record sensor id defined in Kd_imgsensor.h
@@ -429,26 +425,7 @@ static void night_mode(kal_bool enable)
 
 static void sensor_init(void)
 {
-	struct device_node *np;
-	int ret;
-	LOG_INF("E");
-
-    LOG_INF("ov2680 sunny sensor init\n");
-    np = of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
-	if (!np)
-		LOG_INF("ov2680 sunny get device node fail\n");
-
-    if (led_gpio < 0) {
-
-		led_gpio = of_get_named_gpio(np, "led_gpio-std", 0);
-		if (led_gpio < 0)
-			LOG_INF("%s: get camera led GPIO failed (%d)\n", __FILE__, led_gpio);
-
-		ret = gpio_request(led_gpio, "camera_led_gpio");
-		if (ret)
-			LOG_INF("ov2680 sunny led_gpio request fail\n");
-    }
-    //gpio_direction_output(led_gpio, 1);
+	LOG_INF("ov2680 sunny sensor init\n");
 	/*system*/
 	write_cmos_sensor(0x0103, 0x01);
 	write_cmos_sensor(0x3002, 0x00);
@@ -730,7 +707,6 @@ static kal_uint32 close(void)
     LOG_INF("E\n");
 
     /*No Need to implement this function*/
-	//gpio_direction_output(led_gpio, 0);
     return ERROR_NONE;
 }    /*    close  */
 
