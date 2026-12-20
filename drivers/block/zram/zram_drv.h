@@ -109,6 +109,7 @@ struct zram_auto {
 	unsigned int budget_ms;
 	unsigned int cpu_us;
 	unsigned long cursor;
+	unsigned long *candidates;
 	atomic_long_t pending;
 	atomic64_t pages;
 	atomic64_t saved;

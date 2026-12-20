@@ -1131,7 +1131,7 @@ static void zram_auto_worker(struct work_struct *work)
 					   struct zram_auto, work);
 	struct zram *zram = container_of(a, struct zram, auto_recomp);
 	unsigned long slots, scan, index;
-	unsigned int attempts = 0;
+	unsigned int attempts = 0, visited = 0;
 	u64 start, runtime;
 	void *raw, *encoded;
 	int ret;
@@ -1158,20 +1158,32 @@ static void zram_auto_worker(struct work_struct *work)
 	}
 
 	slots = zram->disksize >> PAGE_SHIFT;
-	scan = min(slots, 4096UL);
-	while (scan-- && attempts < a->max_pages) {
-		/* Budgets are soft. Finish one slot before yielding. */
-		if (!(scan & 63) || attempts || scan == slots - 1) {
-			if (ktime_get_ns() - start >= (u64)a->budget_ms * NSEC_PER_MSEC ||
-			    task_sched_runtime(current) - runtime >=
-			    (u64)a->cpu_us * NSEC_PER_USEC || need_resched())
-				break;
-		}
+	/* Visit at most 32 KiB of bitmap, or 4096 unindexed slots. */
+	scan = min(slots, a->candidates ? 262144UL : 4096UL);
+	while (scan && visited < 256 && attempts < a->max_pages) {
+		unsigned long end = min(slots, a->cursor + scan);
+
+		if (ktime_get_ns() - start >= (u64)a->budget_ms * NSEC_PER_MSEC ||
+		    task_sched_runtime(current) - runtime >=
+		    (u64)a->cpu_us * NSEC_PER_USEC || need_resched())
+			break;
+
 		index = a->cursor;
-		if (++a->cursor == slots)
+		if (a->candidates)
+			index = find_next_bit(a->candidates, end, index);
+		else
+			while (index < end &&
+			       !(READ_ONCE(zram->table[index].flags) &
+				 BIT(ZRAM_AUTO_PENDING)))
+				index++;
+
+		scan -= index - a->cursor + (index < end);
+		a->cursor = index + (index < end);
+		if (a->cursor == slots)
 			a->cursor = 0;
-		if (!(READ_ONCE(zram->table[index].flags) & BIT(ZRAM_AUTO_PENDING)))
+		if (index == end)
 			continue;
+		visited++;
 		if (!zram_slot_trylock(zram, index))
 			continue;
 		if (!zram_auto_cold(zram, index)) {
@@ -2067,7 +2079,7 @@ static ssize_t disksize_store(struct device *dev,
 		}
 	}
 #endif
-	zram_auto_prepare(zram);
+	zram_auto_prepare(zram, disksize >> PAGE_SHIFT);
 	zram->comp = comp;
 	zram->disksize = disksize;
 	set_capacity(zram->disk, zram->disksize >> SECTOR_SHIFT);

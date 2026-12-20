@@ -67,7 +67,11 @@ static void zram_auto_track(struct zram *zram, u32 index)
 	if (!a->wq)
 		return;
 	zram_auto_touch(zram, index);
+	if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
+		return;
 	zram_set_flag(zram, index, ZRAM_AUTO_PENDING);
+	if (a->candidates)
+		set_bit(index, a->candidates);
 	if (atomic_long_inc_return(&a->pending) == 1)
 		zram_auto_queue(a);
 }
@@ -76,6 +80,8 @@ static void zram_auto_forget(struct zram *zram, u32 index)
 {
 	if (!zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
 		return;
+	if (zram->auto_recomp.candidates)
+		clear_bit(index, zram->auto_recomp.candidates);
 	zram_clear_flag(zram, index, ZRAM_AUTO_PENDING);
 	zram->table[index].flags &= U32_MAX;
 	atomic_long_dec(&zram->auto_recomp.pending);
@@ -122,7 +128,7 @@ static void zram_auto_enable(struct zram_auto *a, bool enable)
 		cancel_delayed_work_sync(&a->work);
 }
 
-static void zram_auto_prepare(struct zram *zram)
+static void zram_auto_prepare(struct zram *zram, unsigned long slots)
 {
 	struct zram_auto *a = &zram->auto_recomp;
 	struct workqueue_attrs *attrs;
@@ -140,8 +146,13 @@ static void zram_auto_prepare(struct zram *zram)
 		attrs->nice = MAX_NICE;
 		ret = apply_workqueue_attrs(a->wq, attrs);
 		free_workqueue_attrs(attrs);
-		if (!ret)
+		if (!ret) {
+			/* Optional index. Slot flags remain authoritative. */
+			a->candidates = kvcalloc(BITS_TO_LONGS(slots),
+						 sizeof(unsigned long),
+						 GFP_KERNEL | __GFP_NOWARN);
 			return;
+		}
 	}
 	destroy_workqueue(a->wq);
 	a->wq = NULL;
@@ -157,6 +168,8 @@ static void zram_auto_destroy(struct zram *zram)
 	if (a->wq)
 		destroy_workqueue(a->wq);
 	a->wq = NULL;
+	kvfree(a->candidates);
+	a->candidates = NULL;
 	a->cursor = 0;
 	a->last_time = 0;
 	a->enabled = true;
@@ -209,7 +222,7 @@ static inline void zram_auto_forget(struct zram *zram, u32 index) { }
 static inline void zram_auto_track(struct zram *zram, u32 index) { }
 static inline void zram_auto_init(struct zram *zram) { }
 static inline void zram_auto_destroy(struct zram *zram) { }
-static inline void zram_auto_prepare(struct zram *zram) { }
+static inline void zram_auto_prepare(struct zram *zram, unsigned long slots) { }
 static inline bool zram_auto_cold(struct zram *zram, u32 index) { return false; }
 #endif
 #endif
