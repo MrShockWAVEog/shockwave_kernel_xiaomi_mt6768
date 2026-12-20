@@ -40,10 +40,12 @@ static void zram_auto_worker(struct work_struct *work);
 static void zram_auto_queue(struct zram_auto *a)
 {
 	unsigned long flags;
+	unsigned int shift = READ_ONCE(a->dry_passes) / 3;
+	unsigned long delay = READ_ONCE(a->interval_secs) << shift;
 
 	spin_lock_irqsave(&a->lock, flags);
 	if (a->enabled && a->wq && atomic_long_read(&a->pending))
-		queue_delayed_work(a->wq, &a->work, READ_ONCE(a->interval_secs) * HZ);
+		queue_delayed_work(a->wq, &a->work, min(delay, 86400UL) * HZ);
 	spin_unlock_irqrestore(&a->lock, flags);
 }
 
@@ -106,7 +108,8 @@ static void zram_auto_init(struct zram *zram)
 	a->enabled = true;
 	a->idle_secs = 300;
 	a->interval_secs = 60;
-	a->max_pages = 8;
+	a->max_pages = 64;
+	a->effective_batch = 8;
 	a->budget_ms = 10;
 	a->cpu_us = 2000;
 }
@@ -121,6 +124,9 @@ static void zram_auto_enable(struct zram_auto *a, bool enable)
 
 	spin_lock_irqsave(&a->lock, flags);
 	a->enabled = enable;
+	a->full_passes = 0;
+	WRITE_ONCE(a->dry_passes, 0);
+	WRITE_ONCE(a->effective_batch, min(a->max_pages, 8U));
 	spin_unlock_irqrestore(&a->lock, flags);
 	if (enable)
 		zram_auto_queue(a);
@@ -173,6 +179,29 @@ static void zram_auto_destroy(struct zram *zram)
 	a->cursor = 0;
 	a->last_time = 0;
 	a->enabled = true;
+}
+
+/* Serialized with tunables and teardown by init_lock. */
+static void zram_auto_adjust(struct zram_auto *a, unsigned int successes,
+			     bool limited, bool examined)
+{
+	unsigned int batch = a->effective_batch;
+
+	if (successes)
+		WRITE_ONCE(a->dry_passes, 0);
+	else if (examined || limited)
+		WRITE_ONCE(a->dry_passes, min(6U, a->dry_passes + 1));
+
+	if (limited || successes < batch ||
+	    atomic_long_read(&a->pending) < 2 * batch) {
+		a->full_passes = 0;
+		if (limited || a->dry_passes >= 3)
+			batch = max(1U, batch / 2);
+	} else if (++a->full_passes >= 2) {
+		a->full_passes = 0;
+		batch = min(64U, batch * 2);
+	}
+	WRITE_ONCE(a->effective_batch, min(batch, a->max_pages));
 }
 
 static bool zram_auto_busy(struct zram_auto *a)

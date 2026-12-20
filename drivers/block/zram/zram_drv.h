@@ -106,6 +106,9 @@ struct zram_auto {
 	unsigned int idle_secs;
 	unsigned int interval_secs;
 	unsigned int max_pages;
+	unsigned int effective_batch;
+	unsigned int full_passes;
+	unsigned int dry_passes;
 	unsigned int budget_ms;
 	unsigned int cpu_us;
 	unsigned long cursor;
