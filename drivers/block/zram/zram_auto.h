@@ -174,8 +174,9 @@ static bool zram_auto_busy(void)
 	if (READ_ONCE(pm_freezing) || READ_ONCE(pm_nosig_freezing))
 		return true;
 #endif
+	/* The workqueue thread itself is counted in nr_running(). */
 	return system_state != SYSTEM_RUNNING ||
-	       nr_running() > max_t(unsigned int, 1, num_online_cpus() / 4) ||
+	       nr_running() > 1 + max_t(unsigned int, 1, num_online_cpus() / 4) ||
 	       si_mem_available() < max_t(long, totalram_pages / 10,
 					  SZ_32M >> PAGE_SHIFT);
 }
