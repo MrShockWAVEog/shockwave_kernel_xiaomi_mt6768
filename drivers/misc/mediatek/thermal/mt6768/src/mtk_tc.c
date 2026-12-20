@@ -10,6 +10,8 @@
 #include <linux/dmi.h>
 #include <linux/acpi.h>
 #include <linux/thermal.h>
+#include <linux/mfd/syscon.h>
+#include <linux/regmap.h>
 #include <linux/platform_device.h>
 #include <mt-plat/aee.h>
 #include <linux/types.h>
@@ -1416,34 +1418,79 @@ void tscpu_thermal_initial_all_tc(void)
 	}
 }
 
+/* MT6768 TOPRGU request registers use a write key in the high byte. */
+#define TOPRGU_REQ_MODE		0x30
+#define TOPRGU_REQ_IRQ_EN	0x34
+#define TOPRGU_MODE_KEY		0x33000000
+#define TOPRGU_IRQ_KEY		0x44000000
+
+static struct regmap *thermal_toprgu;
+static DEFINE_SPINLOCK(thermal_protect_lock);
+
+static int thermal_request_update(unsigned int reg, unsigned int key,
+				  bool enable)
+{
+	unsigned int bit = MTK_WDT_REQ_THERMAL_MARK;
+	unsigned int val = enable ? bit : 0;
+	unsigned int readback;
+	int ret;
+
+	ret = regmap_write_bits(thermal_toprgu, reg, GENMASK(31, 24) | bit,
+				key | val);
+	if (ret)
+		return ret;
+
+	ret = regmap_read(thermal_toprgu, reg, &readback);
+	if (ret)
+		return ret;
+
+	return (readback & bit) == val ? 0 : -EIO;
+}
+
 void tscpu_config_all_tc_hw_protect(int temperature, int temperature2)
 {
-	int i = 0;
-	int wd_api_ret;
-	struct wd_api *wd_api;
+	unsigned long flags;
+	int mask_err = 0, mode_err = 0, arm_err = 0;
+	int i;
+#if THERMAL_PERFORMANCE_PROFILE
+	struct timeval begin, end;
+#endif
 
 	tscpu_dprintk(
 	"%s,temperature=%d,temperature2=%d,\n", __func__,
 		      temperature, temperature2);
 
 #if THERMAL_PERFORMANCE_PROFILE
-	struct timeval begin, end;
-	unsigned long val;
-
 	do_gettimeofday(&begin);
 #endif
-	/*spend 860~1463 us */
-	/* Thermal need to config to direct reset mode
-	 * this API provide by Weiqi Fu(RGU SW owner).
-	 */
-	wd_api_ret = get_wd_api(&wd_api);
-	if (wd_api_ret >= 0) {
-		wd_api->wd_thermal_direct_mode_config(WD_REQ_DIS,
-					WD_REQ_RST_MODE);	/* reset mode */
-	} else {
-		tscpu_warn("%d FAILED TO GET WD API\n", __LINE__);
-		WARN_ON_ONCE(1);
+	/* Serialize bind and resume. Always attempt to rearm after masking. */
+	spin_lock_irqsave(&thermal_protect_lock, flags);
+	if (!IS_ERR_OR_NULL(thermal_toprgu))
+		mask_err = thermal_request_update(TOPRGU_REQ_MODE,
+						  TOPRGU_MODE_KEY, false);
+
+	for (i = 0; i < ARRAY_SIZE(tscpu_g_tc); i++) {
+		if (tscpu_g_tc[i].ts_number == 0)
+			continue;
+		/* Move thermal HW protection ahead... */
+		set_tc_trigger_hw_protect(temperature, temperature2, i);
 	}
+
+	/* A cleared IRQ selector routes the thermal request to reset. */
+	if (!IS_ERR_OR_NULL(thermal_toprgu)) {
+		for (i = 0; i < 2; i++) {
+			mode_err = thermal_request_update(TOPRGU_REQ_IRQ_EN,
+							  TOPRGU_IRQ_KEY, false);
+			arm_err = thermal_request_update(TOPRGU_REQ_MODE,
+							 TOPRGU_MODE_KEY, true);
+			if (!mode_err && !arm_err)
+				break;
+		}
+	} else {
+		arm_err = thermal_toprgu ? PTR_ERR(thermal_toprgu) : -ENODEV;
+	}
+	spin_unlock_irqrestore(&thermal_protect_lock, flags);
+
 #if THERMAL_PERFORMANCE_PROFILE
 	do_gettimeofday(&end);
 
@@ -1453,23 +1500,11 @@ void tscpu_config_all_tc_hw_protect(int temperature, int temperature2)
 						(end.tv_usec - begin.tv_usec));
 #endif
 
-	for (i = 0; i < ARRAY_SIZE(tscpu_g_tc); i++) {
-		if (tscpu_g_tc[i].ts_number == 0)
-			continue;
-		/* Move thermal HW protection ahead... */
-		set_tc_trigger_hw_protect(temperature, temperature2, i);
-	}
-
-	/*Thermal need to config to direct reset mode
-	 *  this API provide by Weiqi Fu(RGU SW owner).
-	 */
-	if (wd_api_ret >= 0) {
-		wd_api->wd_thermal_direct_mode_config(WD_REQ_EN,
-					WD_REQ_RST_MODE);	/* reset mode */
-	} else {
-		tscpu_warn("%d FAILED TO GET WD API\n", __LINE__);
-		WARN_ON_ONCE(1);
-	}
+	if (WARN_ON_ONCE(mask_err || mode_err || arm_err))
+		pr_err_ratelimited("MT6768 thermal reset: mask=%d mode=%d arm=%d\n",
+				   mask_err, mode_err, arm_err);
+	else
+		pr_info_once("MT6768 thermal reset routing verified\n");
 }
 
 void tscpu_reset_thermal(void)
@@ -1579,6 +1614,9 @@ int tscpu_get_curr_max_ts_temp(void)
 int get_io_reg_base(void)
 {
 	struct device_node *node = NULL;
+
+	/* Resolve the MMIO syscon in probe context, never during resume_noirq. */
+	thermal_toprgu = syscon_regmap_lookup_by_compatible("mediatek,mt6768-wdt");
 
 	node = of_find_compatible_node(NULL, NULL, "mediatek,therm_ctrl");
 	WARN_ON_ONCE(node == 0);
