@@ -43,7 +43,7 @@ static void zram_auto_queue(struct zram_auto *a)
 
 	spin_lock_irqsave(&a->lock, flags);
 	if (a->enabled && a->wq && atomic_long_read(&a->pending))
-		queue_delayed_work(a->wq, &a->work, a->interval_secs * HZ);
+		queue_delayed_work(a->wq, &a->work, READ_ONCE(a->interval_secs) * HZ);
 	spin_unlock_irqrestore(&a->lock, flags);
 }
 

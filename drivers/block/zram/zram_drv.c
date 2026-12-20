@@ -2171,7 +2171,99 @@ static DEVICE_ATTR_RW(writeback_limit);
 static DEVICE_ATTR_RW(writeback_limit_enable);
 #endif
 
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+static ssize_t auto_recomp_show(struct device *dev, struct device_attribute *attr,
+				char *buf)
+{
+	struct zram *zram = dev_to_zram(dev);
+	bool enabled;
+
+	down_read(&zram->init_lock);
+	enabled = zram->auto_recomp.enabled;
+	up_read(&zram->init_lock);
+	return sysfs_emit(buf, "%u\n", enabled);
+}
+
+static ssize_t auto_recomp_store(struct device *dev, struct device_attribute *attr,
+				 const char *buf, size_t len)
+{
+	struct zram *zram = dev_to_zram(dev);
+	bool enable;
+	int ret = kstrtobool(buf, &enable);
+
+	if (ret)
+		return ret;
+	down_write(&zram->init_lock);
+	if (enable && init_done(zram) && !zram->auto_recomp.wq)
+		ret = -EOPNOTSUPP;
+	else
+		zram_auto_enable(&zram->auto_recomp, enable);
+	up_write(&zram->init_lock);
+	return ret ? ret : (ssize_t)len;
+}
+static DEVICE_ATTR_RW(auto_recomp);
+
+#define AUTO_LIMIT(name, low, high)                                          \
+static ssize_t auto_recomp_##name##_show(struct device *dev,                 \
+		struct device_attribute *attr, char *buf)                   \
+{                                                                            \
+	struct zram_auto *a = &dev_to_zram(dev)->auto_recomp;                \
+	return sysfs_emit(buf, "%u\n", READ_ONCE(a->name));                    \
+}                                                                            \
+static ssize_t auto_recomp_##name##_store(struct device *dev,                \
+		struct device_attribute *attr, const char *buf, size_t len) \
+{                                                                            \
+	struct zram *zram = dev_to_zram(dev);                                 \
+	struct zram_auto *a = &zram->auto_recomp;                             \
+	unsigned int value;                                                   \
+	int ret = kstrtouint(buf, 10, &value);                                \
+	if (ret)                                                              \
+		return ret;                                                  \
+	if (value < (low) || value > (high))                                  \
+		return -ERANGE;                                              \
+	down_write(&zram->init_lock);                                         \
+	WRITE_ONCE(a->name, value);                                           \
+	up_write(&zram->init_lock);                                           \
+	return len;                                                           \
+}                                                                            \
+static DEVICE_ATTR_RW(auto_recomp_##name)
+
+AUTO_LIMIT(idle_secs, 1, 86400);
+AUTO_LIMIT(interval_secs, 1, 86400);
+AUTO_LIMIT(max_pages, 1, 128);
+AUTO_LIMIT(budget_ms, 1, 100);
+AUTO_LIMIT(cpu_us, 100, 50000);
+#undef AUTO_LIMIT
+
+#define AUTO_STAT(name)                                                      \
+static ssize_t auto_recomp_##name##_show(struct device *dev,                 \
+		struct device_attribute *attr, char *buf)                   \
+{                                                                            \
+	struct zram_auto *a = &dev_to_zram(dev)->auto_recomp;                \
+	return sysfs_emit(buf, "%lld\n", atomic64_read(&a->name));             \
+}                                                                            \
+static DEVICE_ATTR_RO(auto_recomp_##name)
+
+AUTO_STAT(pages);
+AUTO_STAT(saved);
+AUTO_STAT(skipped);
+AUTO_STAT(failed);
+#undef AUTO_STAT
+#endif
+
 static struct attribute *zram_disk_attrs[] = {
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+	&dev_attr_auto_recomp.attr,
+	&dev_attr_auto_recomp_idle_secs.attr,
+	&dev_attr_auto_recomp_interval_secs.attr,
+	&dev_attr_auto_recomp_max_pages.attr,
+	&dev_attr_auto_recomp_budget_ms.attr,
+	&dev_attr_auto_recomp_cpu_us.attr,
+	&dev_attr_auto_recomp_pages.attr,
+	&dev_attr_auto_recomp_saved.attr,
+	&dev_attr_auto_recomp_skipped.attr,
+	&dev_attr_auto_recomp_failed.attr,
+#endif
 	&dev_attr_disksize.attr,
 	&dev_attr_initstate.attr,
 	&dev_attr_reset.attr,
