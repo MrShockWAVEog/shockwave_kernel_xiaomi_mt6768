@@ -128,6 +128,7 @@ struct zram_auto {
 	atomic64_t skip_recent;
 	atomic64_t skip_reserved;
 	atomic64_t skip_lock;
+	atomic64_t skip_control;
 	atomic64_t skip_incompressible;
 	atomic64_t budget_exhausted;
 	u64 last_idle;

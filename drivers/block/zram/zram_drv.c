@@ -1148,7 +1148,7 @@ static void zram_auto_worker(struct work_struct *work)
 	/* Never wait behind manual recompression, reset or writeback. */
 	if (!down_write_trylock(&zram->init_lock)) {
 		atomic64_inc(&a->skipped);
-		atomic64_inc(&a->skip_lock);
+		atomic64_inc(&a->skip_control);
 		goto rearm;
 	}
 	loaded = zram_auto_loaded(a);
@@ -1209,14 +1209,13 @@ static void zram_auto_worker(struct work_struct *work)
 			continue;
 		}
 		if (!zram_auto_cold(zram, index)) {
-#ifdef CONFIG_ZRAM_WRITEBACK
-			if (zram->backing_dev &&
-			    zram_test_flag(zram, index, ZRAM_IDLE))
-				atomic64_inc(&a->skip_reserved);
-			else
-#endif
-			if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
-				atomic64_inc(&a->skip_recent);
+			if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING)) {
+				if (zram->backing_dev &&
+				    zram_test_flag(zram, index, ZRAM_IDLE))
+					atomic64_inc(&a->skip_reserved);
+				else
+					atomic64_inc(&a->skip_recent);
+			}
 			zram_slot_unlock(zram, index);
 			atomic64_inc(&a->skipped);
 			continue;
@@ -2307,6 +2306,7 @@ AUTO_STAT(skip_memory);
 AUTO_STAT(skip_recent);
 AUTO_STAT(skip_reserved);
 AUTO_STAT(skip_lock);
+AUTO_STAT(skip_control);
 AUTO_STAT(skip_incompressible);
 AUTO_STAT(budget_exhausted);
 #undef AUTO_STAT
@@ -2352,6 +2352,7 @@ static struct attribute *zram_disk_attrs[] = {
 	&dev_attr_auto_recomp_skip_recent.attr,
 	&dev_attr_auto_recomp_skip_reserved.attr,
 	&dev_attr_auto_recomp_skip_lock.attr,
+	&dev_attr_auto_recomp_skip_control.attr,
 	&dev_attr_auto_recomp_skip_incompressible.attr,
 	&dev_attr_auto_recomp_budget_exhausted.attr,
 	&dev_attr_auto_recomp_pending.attr,
