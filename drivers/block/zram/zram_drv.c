@@ -1907,7 +1907,7 @@ static ssize_t disksize_store(struct device *dev,
 		return -EINVAL;
 
 	down_write(&zram->init_lock);
-	if (init_done(zram)) {
+	if (READ_ONCE(zram->claim) || init_done(zram)) {
 		pr_info("Cannot change disksize for initialized device\n");
 		err = -EBUSY;
 		goto out_unlock;
@@ -1984,7 +1984,7 @@ static ssize_t reset_store(struct device *dev,
 	}
 
 	/* From now on, anyone can't open /dev/zram[0-9] */
-	zram->claim = true;
+	WRITE_ONCE(zram->claim, true);
 	mutex_unlock(&bdev->bd_mutex);
 
 	/* Make sure all the pending I/O are finished */
@@ -1994,7 +1994,7 @@ static ssize_t reset_store(struct device *dev,
 	bdput(bdev);
 
 	mutex_lock(&bdev->bd_mutex);
-	zram->claim = false;
+	WRITE_ONCE(zram->claim, false);
 	mutex_unlock(&bdev->bd_mutex);
 
 	return len;
@@ -2163,9 +2163,8 @@ static int zram_add(void)
 	zram->disk->queue->backing_dev_info->capabilities |=
 			(BDI_CAP_STABLE_WRITES | BDI_CAP_SYNCHRONOUS_IO);
 	disk_to_dev(zram->disk)->groups = zram_disk_attr_groups;
-	add_disk(zram->disk);
-
 	strlcpy(zram->compressor, default_compressor, sizeof(zram->compressor));
+	add_disk(zram->disk);
 
 	zram_debugfs_register(zram);
 	pr_info("Added device: %s\n", zram->disk->disk_name);
@@ -2195,7 +2194,7 @@ static int zram_remove(struct zram *zram)
 		return -EBUSY;
 	}
 
-	zram->claim = true;
+	WRITE_ONCE(zram->claim, true);
 	mutex_unlock(&bdev->bd_mutex);
 
 	zram_debugfs_unregister(zram);
