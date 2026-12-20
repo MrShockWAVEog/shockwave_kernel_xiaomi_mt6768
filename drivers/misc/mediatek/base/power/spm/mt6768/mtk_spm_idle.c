@@ -4,6 +4,7 @@
 */
 
 #include <linux/init.h>
+#include <linux/jiffies.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/spinlock.h>
@@ -130,8 +131,21 @@ static void print_ftrace_tag(int idle_type, int cpu, int enter)
 #endif
 }
 
+/* Keep logging deferred in the idle path. Share a window across CPUs. */
+static bool idle_log_due(unsigned long *last)
+{
+	unsigned long prev = READ_ONCE(*last);
+	unsigned long now = jiffies;
+
+	if (prev && time_before(now, prev + 30 * HZ))
+		return false;
+
+	return cmpxchg(last, prev, now) == prev;
+}
+
 int mtk_idle_trigger_wfi(int idle_type, unsigned int idle_flag, int cpu)
 {
+	static unsigned long last_abort[IDLE_MODEL_NUM];
 	int spm_dormant_sta = 0;
 	struct pwr_ctrl *pwrctrl;
 	unsigned int cpuidle_mode[IDLE_MODEL_NUM] = {
@@ -174,7 +188,9 @@ int mtk_idle_trigger_wfi(int idle_type, unsigned int idle_flag, int cpu)
 
 	print_ftrace_tag(idle_type, cpu, 0);
 
-	if (spm_dormant_sta < 0)
+	if (spm_dormant_sta < 0 &&
+	    (!(idle_flag & MTK_IDLE_LOG_REDUCE) || spm_dormant_sta != -1 ||
+	     idle_log_due(&last_abort[idle_type])))
 		printk_deferred("[name:spm&]mtk_enter_idle_state(%d) ret %d\n",
 			cpuidle_mode[idle_type], spm_dormant_sta);
 
@@ -327,6 +343,7 @@ static unsigned int mtk_idle_output_log(
 	int idle_type, const struct wake_status *wakesta,
 	unsigned int op_cond, unsigned int idle_flag)
 {
+	static unsigned long last_cond[IDLE_MODEL_NUM];
 	bool print_log = false;
 	unsigned int wr = WR_NONE;
 
@@ -346,8 +363,10 @@ static unsigned int mtk_idle_output_log(
 	}
 
 	if (print_log) {
-		printk_deferred("[name:spm&]Power/swap op_cond = 0x%x\n"
-			, op_cond);
+		if (!(idle_flag & MTK_IDLE_LOG_REDUCE) || wakesta->assert_pc ||
+		    idle_log_due(&last_cond[idle_type]))
+			printk_deferred("[name:spm&]Power/swap op_cond = 0x%x\n",
+					op_cond);
 		wr = __spm_output_wake_reason(
 			wakesta, false, mtk_idle_name(idle_type));
 		if (idle_flag & MTK_IDLE_LOG_RESOURCE_USAGE)
