@@ -1936,11 +1936,13 @@ static ssize_t disksize_store(struct device *dev,
 		struct zcomp *secondary = zcomp_create("zstd");
 
 		if (IS_ERR(secondary)) {
-			err = PTR_ERR(secondary);
-			zcomp_destroy(comp);
-			goto out_free_meta;
+			pr_warn_ratelimited("%s: ZSTD unavailable (%ld), using %s alone\n",
+					    zram->disk->disk_name, PTR_ERR(secondary),
+					    zram->compressor);
+			zram->use_secondary = false;
+		} else {
+			zram->secondary = secondary;
 		}
-		zram->secondary = secondary;
 	}
 #endif
 	zram->comp = comp;
