@@ -30,7 +30,11 @@ static unsigned long cass_max_capacity(int cpu)
 	unsigned long cap = capacity_orig_of(cpu);
 
 	cap *= arch_scale_max_freq_capacity(NULL, cpu);
-	return max_t(unsigned long, cap >> SCHED_CAPACITY_SHIFT, 1);
+	cap >>= SCHED_CAPACITY_SHIFT;
+#ifdef CONFIG_SCHED_THERMAL_PRESSURE
+	cap = min(cap, thermal_capacity(cpu));
+#endif
+	return max_t(unsigned long, cap, 1);
 }
 
 static unsigned long cass_min_capacity(int cpu)
