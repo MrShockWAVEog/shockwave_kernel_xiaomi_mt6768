@@ -1115,7 +1115,8 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 	zram_set_handle(zram, index, new);
 	zram_set_obj_size(zram, index, size);
 	zram_clear_flag(zram, index, ZRAM_HUGE);
-	zram_clear_flag(zram, index, ZRAM_IDLE);
+	if (!background)
+		zram_clear_flag(zram, index, ZRAM_IDLE);
 	zram_set_flag(zram, index, ZRAM_SECONDARY);
 	atomic64_dec(&zram->stats.huge_pages);
 	atomic64_sub(PAGE_SIZE - size, &zram->stats.compr_data_size);
@@ -1208,9 +1209,13 @@ static void zram_auto_worker(struct work_struct *work)
 			continue;
 		}
 		if (!zram_auto_cold(zram, index)) {
-			if (zram_test_flag(zram, index, ZRAM_IDLE))
+#ifdef CONFIG_ZRAM_WRITEBACK
+			if (zram->backing_dev &&
+			    zram_test_flag(zram, index, ZRAM_IDLE))
 				atomic64_inc(&a->skip_reserved);
-			else if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
+			else
+#endif
+			if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
 				atomic64_inc(&a->skip_recent);
 			zram_slot_unlock(zram, index);
 			atomic64_inc(&a->skipped);

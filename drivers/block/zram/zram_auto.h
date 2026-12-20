@@ -93,9 +93,13 @@ static bool zram_auto_cold(struct zram *zram, u32 index)
 {
 	u32 stamp = upper_32_bits(zram->table[index].flags);
 
+#ifdef CONFIG_ZRAM_WRITEBACK
+	/* Preserve userspace idle candidates for an actual backing device. */
+	if (zram->backing_dev && zram_test_flag(zram, index, ZRAM_IDLE))
+		return false;
+#endif
 	/* Round up the observation period and recheck after compression. */
 	return zram_test_flag(zram, index, ZRAM_AUTO_PENDING) &&
-	       !zram_test_flag(zram, index, ZRAM_IDLE) &&
 	       (u32)(ktime_get_seconds() - stamp) > zram->auto_recomp.idle_secs;
 }
 
