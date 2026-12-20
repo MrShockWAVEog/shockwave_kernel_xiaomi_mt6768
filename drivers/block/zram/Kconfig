@@ -87,3 +87,12 @@ config ZRAM_MULTI_COMP
 	help
 	  Permit a second, explicitly configured ZSTD compressor to retry
 	  full-page slots on request. No background scanning is started.
+
+config ZRAM_AUTO_RECOMP
+	bool "Recompress cold LZ4 huge slots with ZSTD in the background"
+	depends on ZRAM=y && ZRAM_MULTI_COMP && 64BIT && SMP && NO_HZ_COMMON
+	depends on !MACH_MT6768 || (FB=y && FB_NOTIFY && MTK_THERMAL=y)
+	help
+	  Register ZSTD when an LZ4 disk is initialized and retry cold
+	  full-page slots in bounded batches. A manual recompression request
+	  takes over scheduling. On MT6768 automatic work is screen-off only.

@@ -1,0 +1,214 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef ZRAM_AUTO_H
+#define ZRAM_AUTO_H
+
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+#include <linux/freezer.h>
+#include <linux/sched/cputime.h>
+#include <linux/sched/stat.h>
+#include <linux/tick.h>
+
+#ifdef CONFIG_MACH_MT6768
+#include <linux/fb.h>
+
+extern unsigned int apthermolmt_get_cpu_power_limit(void);
+extern unsigned int apthermolmt_get_gpu_power_limit(void);
+
+/* Fail closed until a successful primary display power-down. */
+static bool zram_screen_off;
+
+static int zram_display_event(struct notifier_block *nb, unsigned long event,
+			      void *data)
+{
+	struct fb_event *ev = data;
+
+	if ((event == FB_EARLY_EVENT_BLANK || event == FB_EVENT_BLANK) &&
+	    ev && ev->info && !ev->info->node && ev->data)
+		WRITE_ONCE(zram_screen_off, event == FB_EVENT_BLANK &&
+			   *(int *)ev->data == FB_BLANK_POWERDOWN);
+	return NOTIFY_OK;
+}
+
+static struct notifier_block zram_fb_notifier = {
+	.notifier_call = zram_display_event,
+};
+#endif
+
+static void zram_auto_worker(struct work_struct *work);
+
+/* Called from I/O, the worker or a serialized control operation. */
+static void zram_auto_queue(struct zram_auto *a)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&a->lock, flags);
+	if (a->enabled && a->wq && atomic_long_read(&a->pending))
+		queue_delayed_work(a->wq, &a->work, a->interval_secs * HZ);
+	spin_unlock_irqrestore(&a->lock, flags);
+}
+
+/*
+ * The top half of flags is unused on 64-bit machines. Store seconds
+ * since boot excluding suspend, independently of userspace ZRAM_IDLE.
+ * All timestamp and candidate state transitions hold the slot lock.
+ */
+static void zram_auto_touch(struct zram *zram, u32 index)
+{
+	unsigned long *flags = &zram->table[index].flags;
+
+	BUILD_BUG_ON(__NR_ZRAM_PAGEFLAGS > 32);
+	*flags = lower_32_bits(*flags) | ((unsigned long)ktime_get_seconds() << 32);
+}
+
+static void zram_auto_track(struct zram *zram, u32 index)
+{
+	struct zram_auto *a = &zram->auto_recomp;
+
+	if (!a->wq)
+		return;
+	zram_auto_touch(zram, index);
+	zram_set_flag(zram, index, ZRAM_AUTO_PENDING);
+	if (atomic_long_inc_return(&a->pending) == 1)
+		zram_auto_queue(a);
+}
+
+static void zram_auto_forget(struct zram *zram, u32 index)
+{
+	if (!zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
+		return;
+	zram_clear_flag(zram, index, ZRAM_AUTO_PENDING);
+	zram->table[index].flags &= U32_MAX;
+	atomic_long_dec(&zram->auto_recomp.pending);
+}
+
+static bool zram_auto_cold(struct zram *zram, u32 index)
+{
+	u32 stamp = upper_32_bits(zram->table[index].flags);
+
+	/* Round up the observation period and recheck after compression. */
+	return zram_test_flag(zram, index, ZRAM_AUTO_PENDING) &&
+	       !zram_test_flag(zram, index, ZRAM_IDLE) &&
+	       (u32)(ktime_get_seconds() - stamp) > zram->auto_recomp.idle_secs;
+}
+
+static void zram_auto_init(struct zram *zram)
+{
+	struct zram_auto *a = &zram->auto_recomp;
+
+	spin_lock_init(&a->lock);
+	INIT_DEFERRABLE_WORK(&a->work, zram_auto_worker);
+	a->enabled = true;
+	a->idle_secs = 300;
+	a->interval_secs = 60;
+	a->max_pages = 8;
+	a->budget_ms = 10;
+	a->cpu_us = 2000;
+}
+
+/*
+ * Control and lifetime operations are serialized by init_lock for write.
+ * The worker may only trylock it, so draining here cannot wait for it.
+ */
+static void zram_auto_enable(struct zram_auto *a, bool enable)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&a->lock, flags);
+	a->enabled = enable;
+	spin_unlock_irqrestore(&a->lock, flags);
+	if (enable)
+		zram_auto_queue(a);
+	else
+		cancel_delayed_work_sync(&a->work);
+}
+
+static void zram_auto_prepare(struct zram *zram)
+{
+	struct zram_auto *a = &zram->auto_recomp;
+	struct workqueue_attrs *attrs;
+
+	if (!zram->secondary || strcmp(zram->compressor, "lz4"))
+		goto unavailable;
+
+	a->wq = alloc_workqueue("zram-recomp", WQ_FREEZABLE | WQ_UNBOUND, 1);
+	if (!a->wq)
+		goto unavailable;
+	attrs = alloc_workqueue_attrs(GFP_KERNEL);
+	if (attrs) {
+		int ret;
+
+		attrs->nice = MAX_NICE;
+		ret = apply_workqueue_attrs(a->wq, attrs);
+		free_workqueue_attrs(attrs);
+		if (!ret)
+			return;
+	}
+	destroy_workqueue(a->wq);
+	a->wq = NULL;
+unavailable:
+	a->enabled = false;
+}
+
+static void zram_auto_destroy(struct zram *zram)
+{
+	struct zram_auto *a = &zram->auto_recomp;
+
+	zram_auto_enable(a, false);
+	if (a->wq)
+		destroy_workqueue(a->wq);
+	a->wq = NULL;
+	a->cursor = 0;
+	a->last_time = 0;
+	a->enabled = true;
+}
+
+static bool zram_auto_busy(void)
+{
+#ifdef CONFIG_MACH_MT6768
+	if (!READ_ONCE(zram_screen_off) ||
+	    apthermolmt_get_cpu_power_limit() != INT_MAX ||
+	    apthermolmt_get_gpu_power_limit() != INT_MAX)
+		return true;
+#endif
+#ifdef CONFIG_FREEZER
+	if (READ_ONCE(pm_freezing) || READ_ONCE(pm_nosig_freezing))
+		return true;
+#endif
+	return system_state != SYSTEM_RUNNING ||
+	       nr_running() > max_t(unsigned int, 1, num_online_cpus() / 4) ||
+	       si_mem_available() < max_t(long, totalram_pages / 10,
+					  SZ_32M >> PAGE_SHIFT);
+}
+
+static bool zram_auto_loaded(struct zram_auto *a)
+{
+	unsigned int cpu, cpus = 0;
+	u64 idle = 0, now = ktime_to_us(ktime_get());
+	bool busy;
+
+	for_each_online_cpu(cpu) {
+		u64 us = get_cpu_idle_time_us(cpu, NULL);
+
+		if (us == -1ULL)
+			return true;
+		idle += us;
+		cpus++;
+	}
+
+	/* Require two valid samples and at least 70% idle CPU time. */
+	busy = !a->last_time || cpus != a->last_cpus || idle < a->last_idle ||
+	       (idle - a->last_idle) * 10 < (now - a->last_time) * cpus * 7;
+	a->last_idle = idle;
+	a->last_time = now;
+	a->last_cpus = cpus;
+	return busy;
+}
+#else
+static inline void zram_auto_forget(struct zram *zram, u32 index) { }
+static inline void zram_auto_track(struct zram *zram, u32 index) { }
+static inline void zram_auto_init(struct zram *zram) { }
+static inline void zram_auto_destroy(struct zram *zram) { }
+static inline void zram_auto_prepare(struct zram *zram) { }
+static inline bool zram_auto_cold(struct zram *zram, u32 index) { return false; }
+#endif
+#endif

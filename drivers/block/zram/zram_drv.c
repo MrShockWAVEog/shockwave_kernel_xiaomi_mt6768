@@ -16,6 +16,7 @@
 #define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
 
 #include <linux/module.h>
+#include <linux/sched/signal.h>
 #include <linux/kernel.h>
 #include <linux/bio.h>
 #include <linux/bitops.h>
@@ -987,6 +988,8 @@ static ssize_t max_comp_streams_store(struct device *dev,
 	return len;
 }
 
+#include "zram_auto.h"
+
 #ifdef CONFIG_ZRAM_MULTI_COMP
 static ssize_t recomp_algorithm_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -1032,7 +1035,7 @@ static bool zram_retry_huge(struct zram *zram, u32 index, bool idle)
  * Positive results are payload bytes saved, zero means no replacement.
  */
 static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
-			   void *raw, void *encoded)
+			   void *raw, void *encoded, bool background)
 {
 	struct zcomp_strm *stream;
 	unsigned long old, new, pages;
@@ -1041,7 +1044,8 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 	int ret;
 
 	zram_slot_lock(zram, index);
-	if (!zram_retry_huge(zram, index, idle)) {
+	if (!zram_retry_huge(zram, index, idle) ||
+	    (background && !zram_auto_cold(zram, index))) {
 		zram_slot_unlock(zram, index);
 		return 0;
 	}
@@ -1056,10 +1060,27 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 	if (!ret && size < huge_class_size)
 		memcpy(encoded, stream->buffer, size);
 	zcomp_stream_put(zram->secondary);
-	if (ret || size >= huge_class_size)
+	if (ret)
 		return ret;
+	if (size >= huge_class_size) {
+		/* Retire this generation only. A write may reuse the handle. */
+		if (background) {
+			zram_slot_lock(zram, index);
+			if (zram_retry_huge(zram, index, false) &&
+			    zram_auto_cold(zram, index) &&
+			    zram_get_handle(zram, index) == old) {
+				mem = zs_map_object(zram->mem_pool, old, ZS_MM_RO);
+				if (!memcmp(mem, raw, PAGE_SIZE))
+					zram_auto_forget(zram, index);
+				zs_unmap_object(zram->mem_pool, old);
+			}
+			zram_slot_unlock(zram, index);
+		}
+		return 0;
+	}
 
-	new = zs_malloc(zram->mem_pool, size, GFP_NOIO | __GFP_HIGHMEM |
+	new = zs_malloc(zram->mem_pool, size,
+			(background ? GFP_NOWAIT : GFP_NOIO) | __GFP_HIGHMEM |
 			__GFP_MOVABLE | __GFP_NOWARN);
 	if (!new)
 		return -ENOMEM;
@@ -1075,6 +1096,7 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 
 	zram_slot_lock(zram, index);
 	if (!zram_retry_huge(zram, index, idle) ||
+	    (background && !zram_auto_cold(zram, index)) ||
 	    zram_get_handle(zram, index) != old)
 		goto discard;
 
@@ -1085,6 +1107,7 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 	if (ret)
 		goto discard;
 
+	zram_auto_forget(zram, index);
 	zram_set_handle(zram, index, new);
 	zram_set_obj_size(zram, index, size);
 	zram_clear_flag(zram, index, ZRAM_HUGE);
@@ -1100,6 +1123,89 @@ discard:
 	zs_free(zram->mem_pool, new);
 	return 0;
 }
+
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+static void zram_auto_worker(struct work_struct *work)
+{
+	struct zram_auto *a = container_of(to_delayed_work(work),
+					   struct zram_auto, work);
+	struct zram *zram = container_of(a, struct zram, auto_recomp);
+	unsigned long slots, scan, index;
+	unsigned int attempts = 0;
+	u64 start, runtime;
+	void *raw, *encoded;
+	int ret;
+
+	if (!atomic_long_read(&a->pending))
+		return;
+	/* Never wait behind manual recompression, reset or writeback. */
+	if (!down_write_trylock(&zram->init_lock)) {
+		atomic64_inc(&a->skipped);
+		goto rearm;
+	}
+	if (zram_auto_loaded(a) || zram_auto_busy()) {
+		atomic64_inc(&a->skipped);
+		goto unlock;
+	}
+
+	start = ktime_get_ns();
+	runtime = task_sched_runtime(current);
+	raw = kmalloc(PAGE_SIZE, GFP_NOWAIT | __GFP_NOWARN);
+	encoded = kmalloc(PAGE_SIZE, GFP_NOWAIT | __GFP_NOWARN);
+	if (!raw || !encoded) {
+		atomic64_inc(&a->failed);
+		goto free;
+	}
+
+	slots = zram->disksize >> PAGE_SHIFT;
+	scan = min(slots, 4096UL);
+	while (scan-- && attempts < a->max_pages) {
+		/* Budgets are soft. Finish one slot before yielding. */
+		if (!(scan & 63) || attempts || scan == slots - 1) {
+			if (ktime_get_ns() - start >= (u64)a->budget_ms * NSEC_PER_MSEC ||
+			    task_sched_runtime(current) - runtime >=
+			    (u64)a->cpu_us * NSEC_PER_USEC || need_resched())
+				break;
+		}
+		index = a->cursor;
+		if (++a->cursor == slots)
+			a->cursor = 0;
+		if (!(READ_ONCE(zram->table[index].flags) & BIT(ZRAM_AUTO_PENDING)))
+			continue;
+		if (!zram_slot_trylock(zram, index))
+			continue;
+		if (!zram_auto_cold(zram, index)) {
+			zram_slot_unlock(zram, index);
+			atomic64_inc(&a->skipped);
+			continue;
+		}
+		zram_slot_unlock(zram, index);
+		if (zram_auto_busy()) {
+			atomic64_inc(&a->skipped);
+			break;
+		}
+		attempts++;
+		ret = zram_retry_slot(zram, index, false, raw, encoded, true);
+		if (ret < 0) {
+			atomic64_inc(&a->failed);
+			break;
+		}
+		if (!ret) {
+			atomic64_inc(&a->skipped);
+			continue;
+		}
+		atomic64_inc(&a->pages);
+		atomic64_add(ret, &a->saved);
+	}
+free:
+	kfree(encoded);
+	kfree(raw);
+unlock:
+	up_write(&zram->init_lock);
+rearm:
+	zram_auto_queue(a);
+}
+#endif
 
 static ssize_t recompress_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
@@ -1119,6 +1225,10 @@ static ssize_t recompress_store(struct device *dev,
 		ret = -EINVAL;
 		goto unlock;
 	}
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+	/* An explicit manual request takes ownership until re-enabled. */
+	zram_auto_enable(&zram->auto_recomp, false);
+#endif
 	raw = kmalloc(PAGE_SIZE, GFP_NOIO);
 	encoded = kmalloc(PAGE_SIZE, GFP_NOIO);
 	if (!raw || !encoded) {
@@ -1130,7 +1240,7 @@ static ssize_t recompress_store(struct device *dev,
 			ret = -EINTR;
 			break;
 		}
-		ret = zram_retry_slot(zram, index, idle, raw, encoded);
+		ret = zram_retry_slot(zram, index, idle, raw, encoded, false);
 		if (ret < 0)
 			break;
 		ret = 0;
@@ -1352,6 +1462,7 @@ static void zram_free_page(struct zram *zram, size_t index)
 		zram_clear_flag(zram, index, ZRAM_IDLE);
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
+	zram_auto_forget(zram, index);
 	zram_clear_flag(zram, index, ZRAM_SECONDARY);
 #endif
 	if (zram_test_flag(zram, index, ZRAM_HUGE)) {
@@ -1400,8 +1511,13 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 	void *src, *dst;
 
 	zram_slot_lock(zram, index);
-	if (access)
+	if (access) {
 		zram_accessed(zram, index);
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+		if (zram_test_flag(zram, index, ZRAM_AUTO_PENDING))
+			zram_auto_touch(zram, index);
+#endif
+	}
 	if (zram_test_flag(zram, index, ZRAM_WB)) {
 		struct bio_vec bvec;
 
@@ -1594,6 +1710,7 @@ out:
 
 	if (comp_len == PAGE_SIZE) {
 		zram_set_flag(zram, index, ZRAM_HUGE);
+		zram_auto_track(zram, index);
 		atomic64_inc(&zram->stats.huge_pages);
 		atomic64_inc(&zram->stats.huge_pages_since);
 	}
@@ -1869,6 +1986,7 @@ static void zram_reset_device(struct zram *zram)
 
 	down_write(&zram->init_lock);
 
+	zram_auto_destroy(zram);
 #ifdef CONFIG_ZRAM_MULTI_COMP
 	zram->use_secondary = false;
 	if (zram->secondary) {
@@ -1931,6 +2049,10 @@ static ssize_t disksize_store(struct device *dev,
 		goto out_free_meta;
 	}
 
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+	if (zram->auto_recomp.enabled && !strcmp(zram->compressor, "lz4"))
+		zram->use_secondary = true;
+#endif
 #ifdef CONFIG_ZRAM_MULTI_COMP
 	if (zram->use_secondary) {
 		struct zcomp *secondary = zcomp_create("zstd");
@@ -1945,6 +2067,7 @@ static ssize_t disksize_store(struct device *dev,
 		}
 	}
 #endif
+	zram_auto_prepare(zram);
 	zram->comp = comp;
 	zram->disksize = disksize;
 	set_capacity(zram->disk, zram->disksize >> SECTOR_SHIFT);
@@ -2106,6 +2229,7 @@ static int zram_add(void)
 	device_id = ret;
 
 	init_rwsem(&zram->init_lock);
+	zram_auto_init(zram);
 #ifdef CONFIG_ZRAM_WRITEBACK
 	spin_lock_init(&zram->wb_limit_lock);
 #endif
@@ -2295,6 +2419,9 @@ static int zram_remove_cb(int id, void *ptr, void *data)
 
 static void destroy_devices(void)
 {
+#if defined(CONFIG_ZRAM_AUTO_RECOMP) && defined(CONFIG_MACH_MT6768)
+	fb_unregister_client(&zram_fb_notifier);
+#endif
 	class_unregister(&zram_control_class);
 	idr_for_each(&zram_index_idr, &zram_remove_cb, NULL);
 	zram_debugfs_destroy();
@@ -2328,6 +2455,10 @@ static int __init zram_init(void)
 		return -EBUSY;
 	}
 
+#if defined(CONFIG_ZRAM_AUTO_RECOMP) && defined(CONFIG_MACH_MT6768)
+	if (fb_register_client(&zram_fb_notifier))
+		pr_warn("display notifier unavailable, background work inhibited\n");
+#endif
 	while (num_devices != 0) {
 		mutex_lock(&zram_index_mutex);
 		ret = zram_add();

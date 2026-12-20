@@ -16,6 +16,7 @@
 #define _ZRAM_DRV_H_
 
 #include <linux/rwsem.h>
+#include <linux/workqueue.h>
 #include <linux/zsmalloc.h>
 #include <linux/crypto.h>
 
@@ -54,6 +55,9 @@ enum zram_pageflags {
 	ZRAM_SECONDARY,
 #endif
 
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+	ZRAM_AUTO_PENDING,
+#endif
 	__NR_ZRAM_PAGEFLAGS,
 };
 
@@ -93,7 +97,33 @@ struct zram_stats {
 #endif
 };
 
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+struct zram_auto {
+	struct delayed_work work;
+	struct workqueue_struct *wq;
+	spinlock_t lock;	/* scheduling vs disable and teardown */
+	bool enabled;
+	unsigned int idle_secs;
+	unsigned int interval_secs;
+	unsigned int max_pages;
+	unsigned int budget_ms;
+	unsigned int cpu_us;
+	unsigned long cursor;
+	atomic_long_t pending;
+	atomic64_t pages;
+	atomic64_t saved;
+	atomic64_t skipped;
+	atomic64_t failed;
+	u64 last_idle;
+	u64 last_time;
+	unsigned int last_cpus;
+};
+#endif
+
 struct zram {
+#ifdef CONFIG_ZRAM_AUTO_RECOMP
+	struct zram_auto auto_recomp;
+#endif
 	struct zram_table_entry *table;
 	struct zs_pool *mem_pool;
 	struct zcomp *comp;
