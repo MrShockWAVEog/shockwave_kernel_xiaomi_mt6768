@@ -1027,7 +1027,10 @@ static bool zram_retry_huge(struct zram *zram, u32 index, bool idle)
 	       (!idle || zram_test_flag(zram, index, ZRAM_IDLE));
 }
 
-/* Keep compression and allocations outside the bit spinlock. */
+/*
+ * Keep compression and allocations outside the bit spinlock.
+ * Positive results are payload bytes saved, zero means no replacement.
+ */
 static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 			   void *raw, void *encoded)
 {
@@ -1091,7 +1094,7 @@ static int zram_retry_slot(struct zram *zram, u32 index, bool idle,
 	atomic64_sub(PAGE_SIZE - size, &zram->stats.compr_data_size);
 	zram_slot_unlock(zram, index);
 	zs_free(zram->mem_pool, old);
-	return 0;
+	return PAGE_SIZE - size;
 discard:
 	zram_slot_unlock(zram, index);
 	zs_free(zram->mem_pool, new);
@@ -1128,8 +1131,9 @@ static ssize_t recompress_store(struct device *dev,
 			break;
 		}
 		ret = zram_retry_slot(zram, index, idle, raw, encoded);
-		if (ret)
+		if (ret < 0)
 			break;
+		ret = 0;
 		cond_resched();
 	}
 free:
