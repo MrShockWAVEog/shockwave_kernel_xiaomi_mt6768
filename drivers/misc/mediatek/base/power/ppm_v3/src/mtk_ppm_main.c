@@ -386,6 +386,29 @@ static void ppm_main_update_limit(struct ppm_policy_data *p,
 	FUNC_EXIT(FUNC_LV_MAIN);
 }
 
+#if defined(CONFIG_SCHED_THERMAL_PRESSURE) && defined(arch_update_thermal_pressure)
+static void ppm_report_thermal_limit(struct ppm_policy_data *policy)
+{
+	int i;
+
+	for_each_ppm_clusters(i) {
+		struct ppm_cluster_info *cluster = &ppm_main_info.cluster_info[i];
+		unsigned int idx = policy->req.limit[i].max_cpufreq_idx;
+		unsigned long freq = ULONG_MAX;
+		cpumask_t cpus = CPU_MASK_NONE;
+
+		if (policy->is_enabled && policy->is_activated &&
+		    policy->is_limit_updated && cluster->dvfs_tbl &&
+		    idx < cluster->dvfs_opp_num)
+			freq = cluster->dvfs_tbl[idx].frequency;
+
+		arch_get_cluster_cpus(&cpus, i);
+		if (freq && !cpumask_empty(&cpus))
+			arch_update_thermal_pressure(&cpus, freq);
+	}
+}
+#endif
+
 static void ppm_main_calc_new_limit(void)
 {
 	struct ppm_policy_data *pos;
@@ -406,6 +429,11 @@ static void ppm_main_calc_new_limit(void)
 	list_for_each_entry(pos, &ppm_main_info.policy_list, link) {
 		ppm_lock(&pos->lock);
 
+#if defined(CONFIG_SCHED_THERMAL_PRESSURE) && defined(arch_update_thermal_pressure)
+		/* Sample thermal OPPs before combining independent constraints. */
+		if (pos->policy == PPM_POLICY_THERMAL)
+			ppm_report_thermal_limit(pos);
+#endif
 		if (pos->is_enabled && pos->is_activated
 			&& pos->is_limit_updated) {
 			pos->is_limit_updated = false;
