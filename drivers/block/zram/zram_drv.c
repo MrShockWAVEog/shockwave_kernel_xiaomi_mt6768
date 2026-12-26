@@ -1130,6 +1130,13 @@ discard:
 }
 
 #ifdef CONFIG_ZRAM_AUTO_RECOMP
+static bool zram_auto_over_budget(struct zram_auto *a, u64 start, u64 runtime)
+{
+	return ktime_get_ns() - start >= (u64)a->budget_ms * NSEC_PER_MSEC ||
+	       task_sched_runtime(current) - runtime >=
+	       (u64)a->cpu_us * NSEC_PER_USEC || need_resched();
+}
+
 static void zram_auto_worker(struct work_struct *work)
 {
 	struct zram_auto *a = container_of(to_delayed_work(work),
@@ -1189,9 +1196,7 @@ static void zram_auto_worker(struct work_struct *work)
 	while (scan && visited < 256 && attempts < a->effective_batch) {
 		unsigned long end = min(slots, a->cursor + scan);
 
-		if (ktime_get_ns() - start >= (u64)a->budget_ms * NSEC_PER_MSEC ||
-		    task_sched_runtime(current) - runtime >=
-		    (u64)a->cpu_us * NSEC_PER_USEC || need_resched()) {
+		if (zram_auto_over_budget(a, start, runtime)) {
 			limited = true;
 			atomic64_inc(&a->budget_exhausted);
 			break;
@@ -1252,6 +1257,11 @@ static void zram_auto_worker(struct work_struct *work)
 		successes++;
 		atomic64_inc(&a->pages);
 		atomic64_add(ret, &a->saved);
+	}
+	/* The last compression can consume the budget without another scan. */
+	if (!limited && attempts && zram_auto_over_budget(a, start, runtime)) {
+		limited = true;
+		atomic64_inc(&a->budget_exhausted);
 	}
 free:
 	kfree(encoded);
