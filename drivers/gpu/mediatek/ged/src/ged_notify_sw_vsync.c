@@ -173,11 +173,7 @@ void ged_cancel_backup_timer(void)
 
 	temp = ged_get_time();
 #ifdef ENABLE_TIMER_BACKUP
-	if (hrtimer_try_to_cancel(&g_HT_hwvsync_emu)) {
-		/* Timer is either queued or in cb
-		 * cancel it to ensure it is not bother any way
-		 */
-		hrtimer_cancel(&g_HT_hwvsync_emu);
+	if (hrtimer_cancel(&g_HT_hwvsync_emu)) {
 		hrtimer_start(&g_HT_hwvsync_emu,
 			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
 		ged_log_buf_print(ghLogBuf_DVFS,
@@ -242,11 +238,7 @@ GED_ERROR ged_notify_sw_vsync(GED_VSYNC_TYPE eType,
 	if (eType == GED_VSYNC_SW_EVENT) {
 		sw_vsync_ts = temp;
 #ifdef ENABLE_TIMER_BACKUP
-		if (hrtimer_try_to_cancel(&g_HT_hwvsync_emu)) {
-			/* Timer is either queued or in cb
-			 * cancel it to ensure it is not bother any way
-			 */
-			hrtimer_cancel(&g_HT_hwvsync_emu);
+		if (hrtimer_cancel(&g_HT_hwvsync_emu)) {
 			hrtimer_start(&g_HT_hwvsync_emu,
 			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
 			ged_log_buf_print(ghLogBuf_DVFS,
