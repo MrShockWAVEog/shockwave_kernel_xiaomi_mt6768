@@ -12,6 +12,7 @@
 #include <linux/mutex.h>
 #include <linux/types.h>
 #include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/slab.h>
@@ -789,7 +790,7 @@ static unsigned int _fps_ctx_calc_cur_fps(struct fps_ctx_t *fps_ctx,
 
 	if (cur_ns > fps_ctx->last_trig) {
 		delta = cur_ns - fps_ctx->last_trig;
-		do_div(fps, delta);
+		fps = div64_u64(fps, delta);
 	}
 
 	if (fps > 120ULL)
@@ -962,7 +963,7 @@ static int fps_ext_ctx_update(struct fps_ext_ctx_t *fps_ctx)
 	if (delta_us > fps_ctx->interval) {
 		/* calculate fps */
 		fps = fps_ctx->interval * fps_ctx->total * fps_ctx->frequency;
-		do_div(fps, delta_us);
+		fps = div64_u64(fps, delta_us);
 		do_div(fps, INTERVAL_MS / 1000);
 		fps_ctx->fps = (unsigned int)fps;
 		fps_ctx->last_trig = ns;
