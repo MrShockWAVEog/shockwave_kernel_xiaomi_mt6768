@@ -64,13 +64,6 @@ static struct workqueue_struct *g_psDumpFW;
 static struct mutex gsVsyncStampLock;
 
 
-struct GED_NOTIFY_SW_SYNC {
-	struct work_struct	sWork;
-	unsigned long t;
-	long phase;
-	unsigned long ul3DFenceDoneTime;
-};
-
 #if defined(CONFIG_MACH_MT8167) || defined(CONFIG_MACH_MT8173)\
 || defined(CONFIG_MACH_MT6739) || defined(CONFIG_MACH_MT6761)\
 || defined(CONFIG_MACH_MT6765)
@@ -107,34 +100,29 @@ static int ged_sw_vsync_event(bool bMode)
 	return ret;
 }
 static unsigned long long sw_vsync_ts;
-static void ged_notify_sw_sync_work_handle(struct work_struct *psWork)
+static void ged_notify_sw_sync_work_handle(struct work_struct *work)
 {
-	struct GED_NOTIFY_SW_SYNC *psNotify =
-		GED_CONTAINER_OF(psWork, struct GED_NOTIFY_SW_SYNC, sWork);
-	unsigned long long temp;
-
-	temp = 0;
-	if (psNotify) {
-		/* if callback is queued, send mode off to real driver */
-		ged_sw_vsync_event(false);
 #ifdef ENABLE_TIMER_BACKUP
-		temp = ged_get_time();
-
-		if (temp-sw_vsync_ts > GED_DVFS_TIMER_TIMEOUT) {
-			do_div(temp, 1000);
-			psNotify->t = temp;
-			ged_dvfs_run(psNotify->t, psNotify->phase,
-				psNotify->ul3DFenceDoneTime);
-			ged_log_buf_print(ghLogBuf_DVFS,
-				"[GED_K] Timer kicked	(ts=%llu) ", temp);
-		} else {
-			ged_log_buf_print(ghLogBuf_DVFS,
-				"[GED_K] Timer kick giveup (ts=%llu)", temp);
-		}
+	unsigned long long temp;
 #endif
-		ged_free(psNotify, sizeof(struct GED_NOTIFY_SW_SYNC));
+
+	ged_sw_vsync_event(false);
+#ifdef ENABLE_TIMER_BACKUP
+	temp = ged_get_time();
+	if (temp - sw_vsync_ts > GED_DVFS_TIMER_TIMEOUT) {
+		do_div(temp, 1000);
+		ged_dvfs_run(temp, GED_DVFS_TIMER_BACKUP, 0);
+		ged_log_buf_print(ghLogBuf_DVFS,
+			"[GED_K] Timer kicked	(ts=%llu) ", temp);
+	} else {
+		ged_log_buf_print(ghLogBuf_DVFS,
+			"[GED_K] Timer kick giveup (ts=%llu)", temp);
 	}
+#endif
 }
+
+/* The worker samples current load and time, so pending kicks can coalesce. */
+static DECLARE_WORK(ged_backup_work, ged_notify_sw_sync_work_handle);
 
 #define GED_VSYNC_MISS_QUANTUM_NS 16666666
 
@@ -169,16 +157,12 @@ void timer_switch_locked(bool bTock)
 		g_timer_on_ts = ged_get_time();
 }
 
-static void ged_timer_switch_work_handle(struct work_struct *psWork)
+static void ged_timer_switch_work_handle(struct work_struct *work)
 {
-	struct GED_NOTIFY_SW_SYNC *psNotify =
-		GED_CONTAINER_OF(psWork, struct GED_NOTIFY_SW_SYNC, sWork);
-	if (psNotify) {
-		ged_sw_vsync_event(false);
-		timer_switch(false);
-		ged_free(psNotify, sizeof(struct GED_NOTIFY_SW_SYNC));
-	}
+	ged_sw_vsync_event(false);
+	timer_switch(false);
 }
+static DECLARE_WORK(ged_timer_off_work, ged_timer_switch_work_handle);
 
 #ifdef GED_ENABLE_FB_DVFS
 void ged_set_backup_timer_timeout(u64 time_out)
@@ -354,16 +338,12 @@ enum hrtimer_restart ged_sw_vsync_check_cb(struct hrtimer *timer)
 {
 	unsigned long long temp;
 	long long llDiff;
-	struct GED_NOTIFY_SW_SYNC *psNotify;
 
 	temp = cpu_clock(smp_processor_id());
 
 	llDiff = (long long)(temp - sw_vsync_ts);
 
 	if (llDiff > GED_VSYNC_MISS_QUANTUM_NS) {
-		psNotify = (struct GED_NOTIFY_SW_SYNC *)
-			ged_alloc_atomic(sizeof(struct GED_NOTIFY_SW_SYNC));
-
 #ifndef ENABLE_TIMER_BACKUP
 		ged_dvfs_cal_gpu_utilization(&gpu_av_loading,
 			&gpu_block, &gpu_idle);
@@ -371,29 +351,18 @@ enum hrtimer_restart ged_sw_vsync_check_cb(struct hrtimer *timer)
 #endif
 		if (false == g_bGPUClock && 0 == gpu_loading
 			&& (temp - g_ns_gpu_on_ts > GED_DVFS_TIMER_TIMEOUT)) {
-			if (psNotify) {
-				INIT_WORK(&psNotify->sWork,
-					ged_timer_switch_work_handle);
-				queue_work(g_psNotifyWorkQueue,
-					&psNotify->sWork);
-			}
+			queue_work(g_psNotifyWorkQueue, &ged_timer_off_work);
 			ged_log_buf_print(ghLogBuf_DVFS,
 				"[GED_K] Timer removed	(ts=%llu) ", temp);
 			return HRTIMER_NORESTART;
 		}
 
-		if (psNotify) {
-			INIT_WORK(&psNotify->sWork,
-				ged_notify_sw_sync_work_handle);
-			psNotify->phase = GED_DVFS_TIMER_BACKUP;
-			psNotify->ul3DFenceDoneTime = 0;
-			queue_work(g_psNotifyWorkQueue, &psNotify->sWork);
-			ged_log_buf_print(ghLogBuf_DVFS,
-				"[GED_K] Timer queue to kick (ts=%llu)", temp);
-			hrtimer_start(&g_HT_hwvsync_emu,
+		queue_work(g_psNotifyWorkQueue, &ged_backup_work);
+		ged_log_buf_print(ghLogBuf_DVFS,
+			"[GED_K] Timer queue to kick (ts=%llu)", temp);
+		hrtimer_start(&g_HT_hwvsync_emu,
 			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
-			g_timer_on_ts = temp;
-		}
+		g_timer_on_ts = temp;
 	}
 	return HRTIMER_NORESTART;
 }
@@ -461,20 +430,7 @@ void ged_sodi_stop(void)
 			- g_timer_on_ts - GED_DVFS_TIMER_TIMEOUT;
 		// slept too long, do timber-based DVFS now
 		if (ns_timer_remains < GED_TIMER_BACKUP_THRESHOLD) {
-			struct GED_NOTIFY_SW_SYNC *psNotify;
-
-			psNotify = (struct GED_NOTIFY_SW_SYNC *)
-				ged_alloc_atomic(
-				sizeof(struct GED_NOTIFY_SW_SYNC));
-			if (psNotify) {
-				INIT_WORK(&psNotify->sWork,
-				ged_notify_sw_sync_work_handle);
-				psNotify->t = ns_cur_time;
-				psNotify->phase = GED_DVFS_TIMER_BACKUP;
-				psNotify->ul3DFenceDoneTime = 0;
-				queue_work(g_psNotifyWorkQueue,
-				&psNotify->sWork);
-			}
+			queue_work(g_psNotifyWorkQueue, &ged_backup_work);
 			hrtimer_start(&g_HT_hwvsync_emu,
 			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
 		} else if (ns_timer_remains > GED_DVFS_TIMER_TIMEOUT)  {
