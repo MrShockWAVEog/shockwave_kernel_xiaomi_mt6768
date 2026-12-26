@@ -695,6 +695,7 @@ static int primary_show_basic_debug_info(struct disp_frame_cfg_t *cfg)
 struct fps_ctx_t {
 	unsigned long long last_trig;
 	unsigned int array[FPS_ARRAY_SZ];
+	unsigned int oldest;
 	unsigned int total;
 	unsigned int wnd_sz;
 	unsigned int cur_wnd_sz;
@@ -719,48 +720,39 @@ static struct task_struct *fps_monitor;
 static int fps_monitor_thread(void *data);
 #endif
 
-static int _fps_ctx_reset(struct fps_ctx_t *fps_ctx, int reserve_num)
+/* The caller holds fps_ctx->lock. Keep the newest samples on resize. */
+static void fps_ctx_trim(struct fps_ctx_t *fps_ctx, unsigned int keep)
 {
-	int i;
-
-	if (reserve_num >= FPS_ARRAY_SZ) {
-		pr_info("%s error to reset, reserve=%d\n",
-			__func__, reserve_num);
-		WARN_ON(1);
+	if (!keep) {
+		fps_ctx->oldest = 0;
+		fps_ctx->cur_wnd_sz = 0;
+		fps_ctx->total = 0;
+		return;
 	}
-	for (i = reserve_num; i < FPS_ARRAY_SZ; i++)
-		fps_ctx->array[i] = 0;
 
-	if (reserve_num < fps_ctx->cur_wnd_sz)
-		fps_ctx->cur_wnd_sz = reserve_num;
-
-	/* re-calc total */
-	fps_ctx->total = 0;
-	for (i = 0; i < fps_ctx->cur_wnd_sz; i++)
-		fps_ctx->total += fps_ctx->array[i];
-
-	return 0;
+	while (fps_ctx->cur_wnd_sz > keep) {
+		fps_ctx->total -= fps_ctx->array[fps_ctx->oldest];
+		if (++fps_ctx->oldest == FPS_ARRAY_SZ)
+			fps_ctx->oldest = 0;
+		fps_ctx->cur_wnd_sz--;
+	}
 }
 
-static int _fps_ctx_update(struct fps_ctx_t *fps_ctx, unsigned int fps,
-	unsigned long long time_ns)
+static void _fps_ctx_update(struct fps_ctx_t *fps_ctx, unsigned int fps,
+			    unsigned long long time_ns)
 {
-	int i;
+	unsigned int slot;
 
-	fps_ctx->total -= fps_ctx->array[fps_ctx->wnd_sz-1];
+	if (fps_ctx->cur_wnd_sz == fps_ctx->wnd_sz)
+		fps_ctx_trim(fps_ctx, fps_ctx->wnd_sz - 1);
 
-	for (i = fps_ctx->wnd_sz - 1; i > 0; i--)
-		fps_ctx->array[i] = fps_ctx->array[i-1];
-
-	fps_ctx->array[0] = fps;
-
-	fps_ctx->total += fps_ctx->array[0];
-	if (fps_ctx->cur_wnd_sz < fps_ctx->wnd_sz)
-		fps_ctx->cur_wnd_sz++;
-
+	slot = fps_ctx->oldest + fps_ctx->cur_wnd_sz;
+	if (slot >= FPS_ARRAY_SZ)
+		slot -= FPS_ARRAY_SZ;
+	fps_ctx->array[slot] = fps;
+	fps_ctx->total += fps;
+	fps_ctx->cur_wnd_sz++;
 	fps_ctx->last_trig = time_ns;
-
-	return 0;
 }
 
 static int fps_ctx_init(struct fps_ctx_t *fps_ctx, int wnd_sz)
@@ -836,7 +828,7 @@ static int fps_ctx_update(struct fps_ctx_t *fps_ctx)
 	 */
 
 	if (abs_fps < avg_fps / 2 && avg_fps > 10)
-		_fps_ctx_reset(fps_ctx, 0);
+		fps_ctx_trim(fps_ctx, 0);
 
 	_fps_ctx_update(fps_ctx, abs_fps, ns);
 
@@ -860,7 +852,7 @@ static int fps_ctx_get_fps(struct fps_ctx_t *fps_ctx, unsigned int *fps,
 
 	/* if long time no trigger, we should pull fps down */
 	if (abs_fps < avg_fps/2 && avg_fps > 10) {
-		_fps_ctx_reset(fps_ctx, 0);
+		fps_ctx_trim(fps_ctx, 0);
 		*fps = abs_fps;
 		*stable = 0;
 		goto done;
@@ -893,7 +885,7 @@ static int fps_ctx_set_wnd_sz(struct fps_ctx_t *fps_ctx, unsigned int wnd_sz)
 
 	mutex_lock(&fps_ctx->lock);
 	if (wnd_sz < fps_ctx->cur_wnd_sz)
-		_fps_ctx_reset(fps_ctx, wnd_sz);
+		fps_ctx_trim(fps_ctx, wnd_sz);
 	fps_ctx->wnd_sz = wnd_sz;
 	mutex_unlock(&fps_ctx->lock);
 	return 0;
