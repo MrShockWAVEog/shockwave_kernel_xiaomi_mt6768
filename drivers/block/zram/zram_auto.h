@@ -186,24 +186,33 @@ static void zram_auto_destroy(struct zram *zram)
 }
 
 /* Serialized with tunables and teardown by init_lock. */
-static void zram_auto_adjust(struct zram_auto *a, unsigned int successes,
+static void zram_auto_adjust(struct zram_auto *a, unsigned int attempts,
+			     unsigned int successes,
 			     bool limited, bool examined)
 {
 	unsigned int batch = a->effective_batch;
+	unsigned int required = batch;
 
 	if (successes)
 		WRITE_ONCE(a->dry_passes, 0);
 	else if (examined || limited)
 		WRITE_ONCE(a->dry_passes, min(6U, a->dry_passes + 1));
 
-	if (limited || successes < batch ||
+	/*
+	 * Recover towards the initial batch even with mixed compressibility.
+	 * Require two full passes with at least half the pages saved. Beyond
+	 * the initial batch keep the stricter all-success growth rule.
+	 */
+	if (batch < 8)
+		required = DIV_ROUND_UP(batch, 2);
+	if (limited || attempts < batch || successes < required ||
 	    atomic_long_read(&a->pending) < 2 * batch) {
 		a->full_passes = 0;
 		if (limited || a->dry_passes >= 3)
 			batch = max(limited ? 1U : min(batch, 8U), batch / 2);
 	} else if (++a->full_passes >= 2) {
 		a->full_passes = 0;
-		batch = min(64U, batch * 2);
+		batch = min(batch < 8 ? 8U : 64U, batch * 2);
 	}
 	WRITE_ONCE(a->effective_batch, min(batch, a->max_pages));
 }

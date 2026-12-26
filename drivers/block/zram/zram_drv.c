@@ -1257,7 +1257,7 @@ free:
 	kfree(encoded);
 	kfree(raw);
 unlock:
-	zram_auto_adjust(a, successes, limited, visited != 0);
+	zram_auto_adjust(a, attempts, successes, limited, visited != 0);
 #ifdef CONFIG_MACH_MT6768
 release:
 #endif
