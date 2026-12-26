@@ -103,6 +103,12 @@
 //#define EP_NO_PMQOS /* If PMQoS is not ready on EP stage */
 #include "inc/camera_isp.h"
 
+/* Older HALs supply only bw_value, module and fps, without port_bw. */
+#ifndef CONFIG_MTK_CAMERA_ISP_PM_QOS_NO_PORT_BW
+#define ISP_SET_PM_QOS_INFO_LEGACY \
+	_IOWR(ISP_MAGIC, ISP_CMD_SET_PM_QOS_INFO, unsigned int[3])
+#endif
+
 #ifndef EP_NO_PMQOS /* EP_NO_PMQOS is equivalent to EP_MARK_MMDVFS */
 //#include <mmdvfs_mgr.h>
 #include <mmdvfs_pmqos.h>
@@ -8366,6 +8372,9 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		/* Fall through */
 	case ISP_GET_CUR_ISP_CLOCK:
 		/* Fall through */
+#ifndef CONFIG_MTK_CAMERA_ISP_PM_QOS_NO_PORT_BW
+	case ISP_SET_PM_QOS_INFO_LEGACY:
+#endif
 	case ISP_SET_PM_QOS_INFO:
 		/* Fall through */
 	case ISP_SET_PM_QOS:
@@ -8488,12 +8497,15 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 			}
 		}
 		break;
+#ifndef CONFIG_MTK_CAMERA_ISP_PM_QOS_NO_PORT_BW
+	case ISP_SET_PM_QOS_INFO_LEGACY:
+#endif
 	case ISP_SET_PM_QOS_INFO:
 		{
-			struct ISP_PM_QOS_INFO_STRUCT pm_qos_info;
+			struct ISP_PM_QOS_INFO_STRUCT pm_qos_info = { 0 };
 
 			if (copy_from_user(&pm_qos_info, (void *)Param,
-			    sizeof(struct ISP_PM_QOS_INFO_STRUCT)) == 0) {
+			    _IOC_SIZE(Cmd)) == 0) {
 
 				if (pm_qos_info.module <
 				      ISP_IRQ_TYPE_INT_CAM_A_ST ||
@@ -9496,6 +9508,9 @@ static long ISP_ioctl_compat(struct file *filp, unsigned int cmd,
 	case ISP_DFS_UPDATE:
 	case ISP_GET_SUPPORTED_ISP_CLOCKS:
 	case ISP_GET_CUR_ISP_CLOCK:
+#ifndef CONFIG_MTK_CAMERA_ISP_PM_QOS_NO_PORT_BW
+	case ISP_SET_PM_QOS_INFO_LEGACY:
+#endif
 	case ISP_SET_PM_QOS_INFO:
 	case ISP_SET_PM_QOS:
 	case ISP_SET_SEC_DAPC_REG:
