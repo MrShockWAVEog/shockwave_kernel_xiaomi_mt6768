@@ -771,7 +771,7 @@ static int fps_ctx_init(struct fps_ctx_t *fps_ctx, int wnd_sz)
 	memset(fps_ctx, 0, sizeof(*fps_ctx));
 	mutex_init(&fps_ctx->lock);
 
-	if (wnd_sz > FPS_ARRAY_SZ) {
+	if (wnd_sz <= 0 || wnd_sz > FPS_ARRAY_SZ) {
 		pr_info("%s error: wnd_sz = %d\n", __func__, wnd_sz);
 		wnd_sz = FPS_ARRAY_SZ;
 	}
@@ -883,23 +883,18 @@ done:
 
 static int fps_ctx_set_wnd_sz(struct fps_ctx_t *fps_ctx, unsigned int wnd_sz)
 {
-	int i;
+	if (!wnd_sz || wnd_sz > FPS_ARRAY_SZ) {
+		DISPWARN("error: %s wnd_sz=%d\n", __func__, wnd_sz);
+		return -EINVAL;
+	}
 
 	if (!fps_ctx->is_inited)
 		return fps_ctx_init(fps_ctx, wnd_sz);
 
-	if (wnd_sz > FPS_ARRAY_SZ) {
-		DISPWARN("error: %s wnd_sz=%d\n", __func__, wnd_sz);
-		return -1;
-	}
 	mutex_lock(&fps_ctx->lock);
-
-	fps_ctx->total = 0;
+	if (wnd_sz < fps_ctx->cur_wnd_sz)
+		_fps_ctx_reset(fps_ctx, wnd_sz);
 	fps_ctx->wnd_sz = wnd_sz;
-
-	for (i = 0; i < wnd_sz; i++)
-		fps_ctx->total += fps_ctx->array[i];
-
 	mutex_unlock(&fps_ctx->lock);
 	return 0;
 }
