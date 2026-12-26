@@ -391,7 +391,12 @@ extern void update_driver_loaded_status(uint8_t loaded);
 /* #define GLUE_BOW_DEVICE_NAME        "MT6620 802.11 AMP" */
 #define GLUE_BOW_DEVICE_NAME        "ampc0"
 
+#ifdef CONFIG_MACH_MT6768
+/* Post-delivery grace period, overridable with WakeLockRxTO in wifi.cfg. */
+#define WAKE_LOCK_RX_TIMEOUT                            200	/* ms */
+#else
 #define WAKE_LOCK_RX_TIMEOUT                            300	/* ms */
+#endif
 #define WAKE_LOCK_THREAD_WAKEUP_TIMEOUT                 50	/* ms */
 
 #define STR_HELPER(x) #x
