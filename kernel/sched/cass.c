@@ -234,9 +234,11 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu,
 			 * efficiency when @p is uclamp boosted above @curr's
 			 * minimum capacity, or when the only idle candidate
 			 * found so far is the prime CPU. Otherwise, prefer idle
-			 * candidates.
+			 * candidates. Keep busy CPUs in contention if this idle
+			 * CPU cannot fit the waking fair task at its current cap.
 			 */
 			if (!has_idle &&
+			    (rt || fits_capacity(p_util, curr->cap_max)) &&
 			    uc_min <= cass_min_capacity(cpu)) {
 				/* Discard any previous non-idle candidate */
 				best = curr;
