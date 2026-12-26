@@ -484,6 +484,13 @@ GED_ERROR ged_notify_sw_vsync_system_init(void)
 
 void ged_notify_sw_vsync_system_exit(void)
 {
+	if (mtk_gpu_sodi_entry_fp == ged_sodi_start)
+		mtk_gpu_sodi_entry_fp = NULL;
+	if (mtk_gpu_sodi_exit_fp == ged_sodi_stop)
+		mtk_gpu_sodi_exit_fp = NULL;
+	if (g_HT_hwvsync_emu.function)
+		hrtimer_cancel(&g_HT_hwvsync_emu);
+
 	if (g_psNotifyWorkQueue != NULL) {
 		flush_workqueue(g_psNotifyWorkQueue);
 		destroy_workqueue(g_psNotifyWorkQueue);
@@ -498,9 +505,6 @@ void ged_notify_sw_vsync_system_exit(void)
 		destroy_workqueue(g_psDumpFW);
 		g_psDumpFW = NULL;
 	}
-#endif
-#ifdef ENABLE_COMMON_DVFS
-	hrtimer_cancel(&g_HT_hwvsync_emu);
 #endif
 	mutex_destroy(&gsVsyncModeLock);
 	mutex_destroy(&gsVsyncStampLock);

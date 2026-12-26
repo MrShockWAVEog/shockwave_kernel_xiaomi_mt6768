@@ -541,6 +541,11 @@ ERROR:
  */
 static void ged_exit(void)
 {
+	ged_gpu_tuner_exit();
+	ged_kpi_system_exit();
+	/* Drain frame timers and workers while DVFS and logging are live. */
+	ged_notify_sw_vsync_system_exit();
+
 #ifndef GED_BUFFER_LOG_DISABLE
 	ged_log_buf_free(gpufreq_ged_log);
 	gpufreq_ged_log = 0;
@@ -570,15 +575,9 @@ static void ged_exit(void)
 	ghLogBuf_GPU = 0;
 #endif /* GED_BUFFER_LOG_DISABLE */
 
-	ged_gpu_tuner_exit();
-
-	ged_kpi_system_exit();
-
 	ged_ge_exit();
 
 	ged_dvfs_system_exit();
-
-	ged_notify_sw_vsync_system_exit();
 
 	ged_hal_exit();
 
