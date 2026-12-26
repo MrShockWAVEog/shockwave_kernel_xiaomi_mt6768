@@ -51,7 +51,7 @@ static void zram_auto_queue(struct zram_auto *a)
 
 /*
  * The top half of flags is unused on 64-bit machines. Store seconds
- * since boot excluding suspend, independently of userspace ZRAM_IDLE.
+ * since boot including suspend, independently of userspace ZRAM_IDLE.
  * All timestamp and candidate state transitions hold the slot lock.
  */
 static void zram_auto_touch(struct zram *zram, u32 index)
@@ -59,7 +59,8 @@ static void zram_auto_touch(struct zram *zram, u32 index)
 	unsigned long *flags = &zram->table[index].flags;
 
 	BUILD_BUG_ON(__NR_ZRAM_PAGEFLAGS > 32);
-	*flags = lower_32_bits(*flags) | ((unsigned long)ktime_get_seconds() << 32);
+	*flags = lower_32_bits(*flags) |
+		 ((unsigned long)ktime_get_boottime_seconds() << 32);
 }
 
 static void zram_auto_track(struct zram *zram, u32 index)
@@ -100,7 +101,8 @@ static bool zram_auto_cold(struct zram *zram, u32 index)
 #endif
 	/* Round up the observation period and recheck after compression. */
 	return zram_test_flag(zram, index, ZRAM_AUTO_PENDING) &&
-	       (u32)(ktime_get_seconds() - stamp) > zram->auto_recomp.idle_secs;
+	       (u32)(ktime_get_boottime_seconds() - stamp) >
+	       zram->auto_recomp.idle_secs;
 }
 
 static void zram_auto_init(struct zram *zram)
