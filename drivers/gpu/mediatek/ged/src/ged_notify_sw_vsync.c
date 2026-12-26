@@ -134,7 +134,6 @@ static unsigned long long hw_vsync_ts;
 
 
 static bool g_timer_on;
-static unsigned long long g_timer_on_ts;
 static bool g_bGPUClock;
 
 /*
@@ -144,17 +143,13 @@ static bool g_bGPUClock;
 void timer_switch(bool bTock)
 {
 	mutex_lock(&gsVsyncStampLock);
-	g_timer_on = bTock;
-	if (bTock)
-		g_timer_on_ts = ged_get_time();
+	WRITE_ONCE(g_timer_on, bTock);
 	mutex_unlock(&gsVsyncStampLock);
 }
 
 void timer_switch_locked(bool bTock)
 {
-	g_timer_on = bTock;
-	if (bTock)
-		g_timer_on_ts = ged_get_time();
+	WRITE_ONCE(g_timer_on, bTock);
 }
 
 static void ged_timer_switch_work_handle(struct work_struct *work)
@@ -362,7 +357,6 @@ enum hrtimer_restart ged_sw_vsync_check_cb(struct hrtimer *timer)
 			"[GED_K] Timer queue to kick (ts=%llu)", temp);
 		hrtimer_start(&g_HT_hwvsync_emu,
 			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
-		g_timer_on_ts = temp;
 	}
 	return HRTIMER_NORESTART;
 }
@@ -380,7 +374,7 @@ void ged_dvfs_gpu_clock_switch_notify(bool bSwitch)
 #endif
 		g_ns_gpu_on_ts = ged_get_time();
 		g_bGPUClock = true;
-		if (g_timer_on) {
+		if (READ_ONCE(g_timer_on)) {
 			ged_log_buf_print(ghLogBuf_DVFS,
 				"[GED_K] Timer Already Start");
 		} else {
@@ -421,28 +415,19 @@ void ged_sodi_start(void)
  */
 void ged_sodi_stop(void)
 {
-	unsigned long long ns_cur_time;
-	unsigned long long ns_timer_remains;
+	s64 remaining;
 
-	if (g_timer_on) {
-		ns_cur_time = ged_get_time();
-		ns_timer_remains = ns_cur_time
-			- g_timer_on_ts - GED_DVFS_TIMER_TIMEOUT;
-		// slept too long, do timber-based DVFS now
-		if (ns_timer_remains < GED_TIMER_BACKUP_THRESHOLD) {
-			queue_work(g_psNotifyWorkQueue, &ged_backup_work);
-			hrtimer_start(&g_HT_hwvsync_emu,
-			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
-		} else if (ns_timer_remains > GED_DVFS_TIMER_TIMEOUT)  {
-			// unknown status, just start timer with default timeout
-			hrtimer_start(&g_HT_hwvsync_emu,
-			ns_to_ktime(GED_DVFS_TIMER_TIMEOUT), HRTIMER_MODE_REL);
-		} else {
-			// keep counting down the timer with real remianing time
-			hrtimer_start(&g_HT_hwvsync_emu,
-			ns_to_ktime(ns_timer_remains), HRTIMER_MODE_REL);
-		}
+	if (!READ_ONCE(g_timer_on) || hrtimer_active(&g_HT_hwvsync_emu))
+		return;
+
+	/* Cancellation leaves the absolute expiry on the monotonic timer. */
+	remaining = ktime_to_ns(hrtimer_get_remaining(&g_HT_hwvsync_emu));
+	if (remaining < GED_TIMER_BACKUP_THRESHOLD) {
+		queue_work(g_psNotifyWorkQueue, &ged_backup_work);
+		remaining = GED_DVFS_TIMER_TIMEOUT;
 	}
+	hrtimer_start(&g_HT_hwvsync_emu, ns_to_ktime(remaining),
+		      HRTIMER_MODE_REL);
 }
 
 #ifdef CONFIG_MTK_GPU_SUPPORT /* Only enable when GPU isn't kerenl module */
