@@ -194,10 +194,6 @@ static atomic_t od_trigger_kick = ATOMIC_INIT(0);
 
 /* record take mutex time */
 static unsigned long long mutex_time_start;
-static unsigned long long mutex_time_end;
-static unsigned long long mutex_time_end1;
-static long long mutex_time_period;
-static long long mutex_time_period1;
 
 unsigned int round_corner_offset_enable;
 #ifdef CONFIG_MTK_ROUND_CORNER_SUPPORT
@@ -272,24 +268,22 @@ void _primary_path_lock(const char *caller)
 
 void _primary_path_unlock(const char *caller)
 {
+	/* The next owner can replace mutex_time_start as soon as we unlock. */
+	unsigned long long start = mutex_time_start;
+	long long held, elapsed;
+
 	pgc->mutex_locker = NULL;
 
-	mutex_time_end = sched_clock();
-	mutex_time_period = mutex_time_end - mutex_time_start;
-	if (mutex_time_period > 300000000) {
-		DISPCHECK("mutex_release_timeout1 <%lld ns>\n",
-			mutex_time_period);
-		dump_stack();
-	}
-
+	held = sched_clock() - start;
 	disp_sw_mutex_unlock(&(pgc->lock));
+	elapsed = sched_clock() - start;
 
-	mutex_time_end1 = sched_clock();
-	mutex_time_period1 = mutex_time_end1 - mutex_time_start;
-	if ((mutex_time_period < 300000000 && mutex_time_period1 > 300000000) ||
-	   (mutex_time_period < 300000000 && mutex_time_period1 < 0)) {
+	if (held > 300000000) {
+		DISPCHECK("mutex_release_timeout1 <%lld ns>\n", held);
+		dump_stack();
+	} else if (held < 300000000 && (elapsed > 300000000 || elapsed < 0)) {
 		DISPCHECK("mutex_release_timeout2 <%lld ns>,<%lld ns>\n",
-			mutex_time_period1, mutex_time_period);
+			  elapsed, held);
 		dump_stack();
 	}
 
