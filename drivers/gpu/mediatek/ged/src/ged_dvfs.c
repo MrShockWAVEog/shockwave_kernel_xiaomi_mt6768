@@ -8,6 +8,7 @@
 #endif
 
 #include <linux/slab.h>
+#include <linux/math64.h>
 #include <linux/sched.h>
 
 #include <mt-plat/mtk_boot.h>
@@ -985,9 +986,9 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 	static int num_pre_frames;
 	static int cur_frame_idx;
 	static int pre_frame_idx;
-	static int busy_cycle[GED_DVFS_BUSY_CYCLE_MONITORING_WINDOW_NUM];
-	int gpu_busy_cycle = 0;
-	int busy_cycle_cur;
+	static u64 busy_cycle[GED_DVFS_BUSY_CYCLE_MONITORING_WINDOW_NUM];
+	u64 gpu_busy_cycle = 0;
+	u64 busy_cycle_cur;
 	unsigned long ui32IRQFlags;
 	static int force_fallback_pre;
 
@@ -1139,9 +1140,10 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 	t_gpu_target = t_gpu_target * (1000 - gx_fb_dvfs_margin) / 1000;
 	t_gpu_target = max(t_gpu_target, 1);
 	i32MaxLevel = (int)(mt_gpufreq_get_dvfs_table_num() - 1);
-	gpu_freq_pre = mt_gpufreq_get_cur_freq() >> 10;
+	/* Keep kHz precision through the four-frame demand estimate. */
+	gpu_freq_pre = mt_gpufreq_get_cur_freq();
 
-	busy_cycle_cur = t_gpu * gpu_freq_pre;
+	busy_cycle_cur = (u64)t_gpu * gpu_freq_pre;
 	busy_cycle[cur_frame_idx] = busy_cycle_cur;
 	if (num_pre_frames != GED_DVFS_BUSY_CYCLE_MONITORING_WINDOW_NUM - 1) {
 		gpu_busy_cycle = busy_cycle[cur_frame_idx];
@@ -1153,14 +1155,13 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 		gpu_busy_cycle = (gpu_busy_cycle > busy_cycle_cur) ?
 			gpu_busy_cycle : busy_cycle_cur;
 	}
-	gpu_freq_tar = (gpu_busy_cycle / t_gpu_target);
-	if (gpu_freq_tar * 100
-		< GED_FB_DVFS_FERQ_DROP_RATIO_LIMIT * gpu_freq_pre) {
-		gpu_freq_tar = gpu_freq_pre;
-		gpu_freq_tar *= GED_FB_DVFS_FERQ_DROP_RATIO_LIMIT;
-		gpu_freq_tar /= 100;
-	}
-	gpu_freq_tar = gpu_freq_tar << 10;
+	/* Round up so a fractional overrun can request the next OPP. */
+	gpu_freq_tar = min_t(u64, mt_gpufreq_get_freq_by_idx(0),
+			     div_u64(gpu_busy_cycle + t_gpu_target - 1,
+				     t_gpu_target));
+	gpu_freq_tar = max(gpu_freq_tar,
+			   DIV_ROUND_UP(GED_FB_DVFS_FERQ_DROP_RATIO_LIMIT *
+					gpu_freq_pre, 100));
 	pre_frame_idx = cur_frame_idx;
 	cur_frame_idx = (cur_frame_idx + 1) %
 		GED_DVFS_BUSY_CYCLE_MONITORING_WINDOW_NUM;
@@ -1185,7 +1186,6 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 		gx_fb_dvfs_margin = (ui32NewFreqID / 3)*10;
 #endif
 
-	gpu_freq_pre = gpu_freq_pre << 10;
 #ifdef GED_ENABLE_DYNAMIC_DVFS_MARGIN
 	ged_log_buf_print(ghLogBuf_DVFS,
 "[GED_K][FB_DVFS]t_gpu:%d,t_gpu_tar:%d,gpu_freq_tar:%d,gpu_freq_pre:%d",
