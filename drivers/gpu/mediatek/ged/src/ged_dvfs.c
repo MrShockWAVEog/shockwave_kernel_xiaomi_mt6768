@@ -1046,10 +1046,10 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 		is_fallback_mode_triggered = 0;
 	spin_unlock_irqrestore(&gsGpuUtilLock, ui32IRQFlags);
 
-	if (t_gpu <= 0) {
+	if (t_gpu <= 0 || t_gpu_target <= 0) {
 		ged_log_buf_print(ghLogBuf_DVFS,
-		"[GED_K][FB_DVFS] skip DVFS due to t_gpu <= 0, t_gpu: %d"
-			, t_gpu);
+			"[GED_K][FB_DVFS] invalid frame time %d or target %d",
+			t_gpu, t_gpu_target);
 		gpu_freq_pre = ret_freq = mt_gpufreq_get_cur_freq();
 		goto FB_RET;
 	}
@@ -1078,6 +1078,9 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 		else
 			t_gpu_target_hd = t_gpu_target;
 
+		/* Applying headroom can round a short target down to zero. */
+		t_gpu_target_hd = max(t_gpu_target_hd, 1);
+
 		if (t_gpu > t_gpu_target_hd) { /* must set to max. margin */
 			int temp;
 
@@ -1102,7 +1105,7 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 					DYNAMIC_MARGIN_MODE_FIXED_FPS_MARGIN)
 					target_fps_margin = FIXED_FPS_MARGIN;
 
-				if (target_fps_margin == 0)
+				if (target_fps_margin <= 0)
 					margin_low_bound = MIN_DVFS_MARGIN;
 				else {
 					target_time_low_bound =
@@ -1134,6 +1137,7 @@ static int ged_dvfs_fb_gpu_dvfs(int t_gpu, int t_gpu_target,
 #endif
 
 	t_gpu_target = t_gpu_target * (1000 - gx_fb_dvfs_margin) / 1000;
+	t_gpu_target = max(t_gpu_target, 1);
 	i32MaxLevel = (int)(mt_gpufreq_get_dvfs_table_num() - 1);
 	gpu_freq_pre = mt_gpufreq_get_cur_freq() >> 10;
 
