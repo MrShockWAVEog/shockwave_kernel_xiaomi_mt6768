@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/kthread.h>
+#include <linux/freezer.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/pm_wakeup.h>
@@ -1151,6 +1152,7 @@ int dlpt_notify_handler(void *unused)
 	int diff_ui_soc = 1;
 	unsigned short power_off_cnt = 0;
 
+	set_freezable();
 	pre_ui_soc = battery_get_uisoc();
 	cur_ui_soc = pre_ui_soc;
 
@@ -1160,8 +1162,16 @@ int dlpt_notify_handler(void *unused)
 		else
 			dlpt_notify_interval = HZ * 10;
 
+		/* Keep a pending timer tick across suspend. Never freeze
+		 * with the PMIC mutex or the notification wake lock held.
+		 */
 		wait_event_interruptible(dlpt_notify_waiter,
-			(dlpt_notify_flag == true));
+					 READ_ONCE(dlpt_notify_flag) ||
+					 freezing(current) || kthread_should_stop());
+		if (kthread_freezable_should_stop(NULL))
+			break;
+		if (!READ_ONCE(dlpt_notify_flag))
+			continue;
 
 		__pm_stay_awake(dlpt_notify_lock);
 		mutex_lock(&dlpt_notify_mutex);
@@ -1203,7 +1213,7 @@ int dlpt_notify_handler(void *unused)
 				diff_ui_soc, IMAX_MAX_VALUE);
 		}
 
-		dlpt_notify_flag = false;
+		WRITE_ONCE(dlpt_notify_flag, false);
 #if PMIC_THROTTLING_DLPT_UT
 		/* LBAT UT should not power off */
 		power_off_cnt = 0;
@@ -1236,7 +1246,7 @@ int dlpt_notify_handler(void *unused)
 
 void dlpt_notify_task(struct timer_list *t)
 {
-	dlpt_notify_flag = true;
+	WRITE_ONCE(dlpt_notify_flag, true);
 	wake_up_interruptible(&dlpt_notify_waiter);
 }
 
