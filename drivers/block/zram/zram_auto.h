@@ -17,15 +17,45 @@ extern unsigned int apthermolmt_get_gpu_power_limit(void);
 /* Fail closed until a successful primary display power-down. */
 static bool zram_screen_off;
 
+/*
+ * A deferrable timer counts awake time. Give cold pages a chance before
+ * suspend even if repeated screen-on skips backed off the normal timer.
+ * Never block display blanking behind device removal or swap maintenance.
+ */
+static void zram_auto_screen_idle(void)
+{
+	struct zram *zram;
+	int id;
+
+	if (!mutex_trylock(&zram_index_mutex))
+		return;
+	idr_for_each_entry(&zram_index_idr, zram, id) {
+		struct zram_auto *a = &zram->auto_recomp;
+
+		if (!down_read_trylock(&zram->init_lock))
+			continue;
+		if (a->enabled && a->wq && atomic_long_read(&a->pending))
+			mod_delayed_work(a->wq, &a->work,
+					 min(5U, a->interval_secs) * HZ);
+		up_read(&zram->init_lock);
+	}
+	mutex_unlock(&zram_index_mutex);
+}
+
 static int zram_display_event(struct notifier_block *nb, unsigned long event,
 			      void *data)
 {
 	struct fb_event *ev = data;
 
 	if ((event == FB_EARLY_EVENT_BLANK || event == FB_EVENT_BLANK) &&
-	    ev && ev->info && !ev->info->node && ev->data)
-		WRITE_ONCE(zram_screen_off, event == FB_EVENT_BLANK &&
-			   *(int *)ev->data == FB_BLANK_POWERDOWN);
+	    ev && ev->info && !ev->info->node && ev->data) {
+		bool off = event == FB_EVENT_BLANK &&
+			   *(int *)ev->data == FB_BLANK_POWERDOWN;
+
+		WRITE_ONCE(zram_screen_off, off);
+		if (off)
+			zram_auto_screen_idle();
+	}
 	return NOTIFY_OK;
 }
 
