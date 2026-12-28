@@ -269,8 +269,15 @@ static void zram_auto_adjust(struct zram_auto *a, unsigned int attempts,
 	if (limited || attempts < batch || successes < required ||
 	    atomic_long_read(&a->pending) < 2 * batch) {
 		a->full_passes = 0;
-		if (limited || a->dry_passes >= 3)
-			batch = max(limited ? 1U : min(batch, 8U), batch / 2);
+		/*
+		 * A busy wake with no work sampled says nothing about the
+		 * cost of compressing a page. Back off the timer and trim
+		 * large batches, but let only real work cut below eight.
+		 */
+		if (limited && (examined || attempts))
+			batch = max(1U, batch / 2);
+		else if (limited || a->dry_passes >= 3)
+			batch = max(min(batch, 8U), batch / 2);
 	} else if (++a->full_passes >= 2) {
 		a->full_passes = 0;
 		batch = min(batch < 8 ? 8U : 64U, batch * 2);
