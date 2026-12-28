@@ -269,16 +269,20 @@ static int alarmtimer_suspend(struct device *dev)
 	for (i = 0; i < ALARM_NUMTYPE; i++) {
 		struct alarm_base *base = &alarm_bases[i];
 		struct timerqueue_node *next;
-		ktime_t delta;
+		ktime_t delta, deadline;
 
 		spin_lock_irqsave(&base->lock, flags);
 		next = timerqueue_getnext(&base->timerqueue);
-		spin_unlock_irqrestore(&base->lock, flags);
-		if (!next)
+		if (!next) {
+			spin_unlock_irqrestore(&base->lock, flags);
 			continue;
-		delta = ktime_sub(next->expires, base->gettime());
+		}
+		deadline = next->expires;
+		spin_unlock_irqrestore(&base->lock, flags);
+
+		delta = ktime_sub(deadline, base->gettime());
 		if (!min || (delta < min)) {
-			expires = next->expires;
+			expires = deadline;
 			min = delta;
 			type = i;
 		}
