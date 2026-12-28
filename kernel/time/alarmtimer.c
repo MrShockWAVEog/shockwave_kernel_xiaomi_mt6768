@@ -265,6 +265,9 @@ static int alarmtimer_suspend(struct device *dev)
 	if (!rtc)
 		return 0;
 
+	if (min < 0)
+		goto expired;
+
 	/* Find the soonest timer to expire*/
 	for (i = 0; i < ALARM_NUMTYPE; i++) {
 		struct alarm_base *base = &alarm_bases[i];
@@ -281,6 +284,9 @@ static int alarmtimer_suspend(struct device *dev)
 		spin_unlock_irqrestore(&base->lock, flags);
 
 		delta = ktime_sub(deadline, base->gettime());
+		/* Zero means no alarm below. Never convert a late alarm to u32. */
+		if (delta <= 0)
+			goto expired;
 		if (!min || (delta < min)) {
 			expires = deadline;
 			min = delta;
@@ -316,6 +322,10 @@ static int alarmtimer_suspend(struct device *dev)
 	if (ret < 0)
 		__pm_wakeup_event(ws, MSEC_PER_SEC);
 	return ret;
+
+expired:
+	__pm_wakeup_event(ws, 2 * MSEC_PER_SEC);
+	return -EBUSY;
 }
 
 static int alarmtimer_resume(struct device *dev)
