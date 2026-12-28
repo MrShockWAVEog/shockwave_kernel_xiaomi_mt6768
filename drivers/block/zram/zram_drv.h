@@ -109,6 +109,7 @@ struct zram_auto {
 	unsigned int effective_batch;
 	unsigned int full_passes;
 	unsigned int dry_passes;
+	u32 queued_secs;
 	unsigned int budget_ms;
 	unsigned int cpu_us;
 	unsigned long cursor;

@@ -2630,6 +2630,7 @@ static int zram_remove_cb(int id, void *ptr, void *data)
 static void destroy_devices(void)
 {
 #if defined(CONFIG_ZRAM_AUTO_RECOMP) && defined(CONFIG_MACH_MT6768)
+	unregister_pm_notifier(&zram_pm_notifier);
 	fb_unregister_client(&zram_fb_notifier);
 #endif
 	class_unregister(&zram_control_class);
@@ -2666,6 +2667,8 @@ static int __init zram_init(void)
 	}
 
 #if defined(CONFIG_ZRAM_AUTO_RECOMP) && defined(CONFIG_MACH_MT6768)
+	if (register_pm_notifier(&zram_pm_notifier))
+		pr_warn("resume notifier unavailable, using delayed work only\n");
 	if (fb_register_client(&zram_fb_notifier))
 		pr_warn("display notifier unavailable, background work inhibited\n");
 #endif

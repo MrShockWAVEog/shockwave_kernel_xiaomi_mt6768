@@ -8,8 +8,17 @@
 #include <linux/sched/stat.h>
 #include <linux/tick.h>
 
+static unsigned long zram_auto_delay(struct zram_auto *a)
+{
+	unsigned int shift = READ_ONCE(a->dry_passes) / 3;
+	unsigned long delay = READ_ONCE(a->interval_secs) << shift;
+
+	return min(delay, 86400UL);
+}
+
 #ifdef CONFIG_MACH_MT6768
 #include <linux/fb.h>
+#include <linux/suspend.h>
 
 extern unsigned int apthermolmt_get_cpu_power_limit(void);
 extern unsigned int apthermolmt_get_gpu_power_limit(void);
@@ -22,7 +31,7 @@ static bool zram_screen_off;
  * suspend even if repeated screen-on skips backed off the normal timer.
  * Never block display blanking behind device removal or swap maintenance.
  */
-static void zram_auto_screen_idle(void)
+static void zram_auto_screen_idle(bool resume)
 {
 	struct zram *zram;
 	int id;
@@ -34,13 +43,34 @@ static void zram_auto_screen_idle(void)
 
 		if (!down_read_trylock(&zram->init_lock))
 			continue;
-		if (a->enabled && a->wq && atomic_long_read(&a->pending))
-			mod_delayed_work(a->wq, &a->work,
-					 min(5U, a->interval_secs) * HZ);
+		if (a->enabled && a->wq && atomic_long_read(&a->pending)) {
+			unsigned long delay = min(5U, a->interval_secs) * HZ;
+			u32 elapsed = ktime_get_boottime_seconds() -
+				      READ_ONCE(a->queued_secs);
+
+			if (!resume)
+				mod_delayed_work(a->wq, &a->work, delay);
+			else if (elapsed >= zram_auto_delay(a) &&
+				 timer_pending(&a->work.timer))
+				mod_delayed_work(a->wq, &a->work, 1);
+		}
 		up_read(&zram->init_lock);
 	}
 	mutex_unlock(&zram_index_mutex);
 }
+
+/* Catch up at most one overdue batch on a natural screen-off wake. */
+static int zram_auto_resume(struct notifier_block *nb, unsigned long event,
+			    void *data)
+{
+	if (event == PM_POST_SUSPEND && READ_ONCE(zram_screen_off))
+		zram_auto_screen_idle(true);
+	return NOTIFY_OK;
+}
+
+static struct notifier_block zram_pm_notifier = {
+	.notifier_call = zram_auto_resume,
+};
 
 static int zram_display_event(struct notifier_block *nb, unsigned long event,
 			      void *data)
@@ -54,7 +84,7 @@ static int zram_display_event(struct notifier_block *nb, unsigned long event,
 
 		WRITE_ONCE(zram_screen_off, off);
 		if (off)
-			zram_auto_screen_idle();
+			zram_auto_screen_idle(false);
 	}
 	return NOTIFY_OK;
 }
@@ -70,12 +100,11 @@ static void zram_auto_worker(struct work_struct *work);
 static void zram_auto_queue(struct zram_auto *a)
 {
 	unsigned long flags;
-	unsigned int shift = READ_ONCE(a->dry_passes) / 3;
-	unsigned long delay = READ_ONCE(a->interval_secs) << shift;
 
 	spin_lock_irqsave(&a->lock, flags);
-	if (a->enabled && a->wq && atomic_long_read(&a->pending))
-		queue_delayed_work(a->wq, &a->work, min(delay, 86400UL) * HZ);
+	if (a->enabled && a->wq && atomic_long_read(&a->pending) &&
+	    queue_delayed_work(a->wq, &a->work, zram_auto_delay(a) * HZ))
+		WRITE_ONCE(a->queued_secs, (u32)ktime_get_boottime_seconds());
 	spin_unlock_irqrestore(&a->lock, flags);
 }
 
