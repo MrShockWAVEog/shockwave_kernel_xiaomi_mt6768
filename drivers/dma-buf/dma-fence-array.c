@@ -135,7 +135,12 @@ static bool dma_fence_array_signaled(struct dma_fence *fence)
 		return false;
 
 	for (i = 0; i < array->num_fences; ++i) {
-		if (dma_fence_is_signaled(array->fences[i]) && !--num_pending)
+		struct dma_fence *child = array->fences[i];
+
+		if (!dma_fence_is_signaled(child))
+			continue;
+		dma_fence_array_set_pending_error(array, READ_ONCE(child->error));
+		if (!--num_pending)
 			goto signal;
 	}
 	return false;
