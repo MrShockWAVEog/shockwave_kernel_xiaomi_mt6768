@@ -128,11 +128,11 @@ static bool dma_fence_array_signaled(struct dma_fence *fence)
 	 * right value when testing again later.
 	 */
 	num_pending = atomic_read_acquire(&array->num_pending);
-	if (test_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT, &array->base.flags)) {
-		if (num_pending <= 0)
-			goto signal;
+	/* An empty wait-all array is complete even without callbacks. */
+	if (num_pending <= 0)
+		goto signal;
+	if (test_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT, &array->base.flags))
 		return false;
-	}
 
 	for (i = 0; i < array->num_fences; ++i) {
 		if (dma_fence_is_signaled(array->fences[i]) && !--num_pending)
