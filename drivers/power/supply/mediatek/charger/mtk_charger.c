@@ -904,6 +904,68 @@ int charger_manager_is_input_suspend(void)
 
 	return pinfo->is_input_suspend;
 }
+
+#define USER_MAX_CHARGING_CURRENT_UA 3000000
+
+int charger_manager_set_user_charging_current_limit(int current_uA)
+{
+	if (pinfo == NULL)
+		return -ENODEV;
+
+	if (current_uA < 0 || current_uA >= USER_MAX_CHARGING_CURRENT_UA)
+		pinfo->user_charging_current_limit = -1;
+	else
+		pinfo->user_charging_current_limit = current_uA;
+
+	pr_info("%s: user_charging_current_limit=%d\n", __func__,
+		pinfo->user_charging_current_limit);
+
+	_mtk_charger_change_current_setting(pinfo);
+	_wake_up_charger(pinfo);
+	return 0;
+}
+
+int charger_manager_get_user_charging_current_limit(void)
+{
+	if (pinfo == NULL || pinfo->user_charging_current_limit < 0)
+		return USER_MAX_CHARGING_CURRENT_UA;
+
+	return pinfo->user_charging_current_limit;
+}
+
+#define USER_MIN_CHARGING_VOLTAGE_UV 3800000
+#define USER_MAX_CHARGING_VOLTAGE_UV 4460000
+
+int charger_manager_set_user_charging_voltage_limit(int voltage_uV)
+{
+	if (pinfo == NULL)
+		return -ENODEV;
+
+	if (voltage_uV < 0 || voltage_uV >= USER_MAX_CHARGING_VOLTAGE_UV) {
+		pinfo->user_charging_voltage_limit = -1;
+	} else if (voltage_uV < USER_MIN_CHARGING_VOLTAGE_UV) {
+		return -EINVAL;
+	} else {
+		/* SMB1351 float voltage uses 20 mV steps from 3.50 V */
+		pinfo->user_charging_voltage_limit =
+			voltage_uV - ((voltage_uV - 3500000) % 20000);
+	}
+
+	pr_info("%s: user_charging_voltage_limit=%d\n", __func__,
+		pinfo->user_charging_voltage_limit);
+
+	_mtk_charger_change_current_setting(pinfo);
+	_wake_up_charger(pinfo);
+	return 0;
+}
+
+int charger_manager_get_user_charging_voltage_limit(void)
+{
+	if (pinfo == NULL || pinfo->user_charging_voltage_limit < 0)
+		return USER_MAX_CHARGING_VOLTAGE_UV;
+
+	return pinfo->user_charging_voltage_limit;
+}
 int charger_manager_get_prop_system_temp_level(void)
 {
 	if (pinfo == NULL)
@@ -4243,6 +4305,8 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	info = devm_kzalloc(&pdev->dev, sizeof(*info), GFP_KERNEL);
 	if (!info)
 		return -ENOMEM;
+	info->user_charging_current_limit = -1;
+	info->user_charging_voltage_limit = -1;
 	pinfo = info;
 	
 	platform_set_drvdata(pdev, info);

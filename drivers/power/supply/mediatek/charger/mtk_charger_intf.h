@@ -436,6 +436,8 @@ struct charger_manager {
 
 	/* input suspend*/
 	bool is_input_suspend;
+	int user_charging_current_limit;
+	int user_charging_voltage_limit;
 
 	struct power_supply	*usb_psy;
 

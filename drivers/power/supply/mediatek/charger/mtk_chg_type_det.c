@@ -315,12 +315,12 @@ static int mt_charger_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 			pr_info("%s: Charger Type: CHARGER_UNKNOWN\n", __func__);
 			break;
-		case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
-			val->intval = call_mode;
-			break;
 		default:
 			break;
 		}
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		val->intval = call_mode;
 		break;
 	default:
 		return -EINVAL;
@@ -352,9 +352,19 @@ static int mt_charger_set_property(struct power_supply *psy,
 		mtk_chg->chg_type = val->intval;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
-		call_mode = val->intval*1000;
-		charger_dev_set_input_current(mtk_chg->chg1_dev, (u32)val->intval * 1000);
-		break;
+		if (val->intval < 0) {
+			call_mode = -1;
+			return 0;
+		}
+		if (val->intval > 3000)
+			return -EINVAL;
+		if (!mtk_chg->chg1_dev)
+			mtk_chg->chg1_dev = get_charger_by_name("primary_chg");
+		if (!mtk_chg->chg1_dev)
+			return -ENODEV;
+		call_mode = val->intval * 1000;
+		charger_dev_set_input_current(mtk_chg->chg1_dev, (u32)call_mode);
+		return 0;
 	default:
 		return -EINVAL;
 	}

@@ -360,6 +360,11 @@ static void swchg_select_charging_current_limit(struct charger_manager *info)
 	}
 
 done:
+	if (info->user_charging_current_limit >= 0 &&
+	    pdata->charging_current_limit > info->user_charging_current_limit)
+		pdata->charging_current_limit =
+			info->user_charging_current_limit;
+
 	ret = charger_dev_get_min_charging_current(info->chg1_dev, &ichg1_min);
 	if (ret != -ENOTSUPP && pdata->charging_current_limit < ichg1_min)
 		pdata->charging_current_limit = 0;
@@ -415,16 +420,18 @@ static void swchg_select_cv(struct charger_manager *info)
 {
 	u32 constant_voltage;
 
-	if (info->enable_sw_jeita)
-		if (info->sw_jeita.cv != 0) {
-			charger_dev_set_constant_voltage(info->chg1_dev,
-							info->sw_jeita.cv);
-			return;
-		}
+	if (info->enable_sw_jeita && info->sw_jeita.cv != 0) {
+		constant_voltage = info->sw_jeita.cv;
+	} else {
+		/* dynamic cv*/
+		constant_voltage = info->data.battery_cv;
+		mtk_get_dynamic_cv(info, &constant_voltage);
+	}
 
-	/* dynamic cv*/
-	constant_voltage = info->data.battery_cv;
-	mtk_get_dynamic_cv(info, &constant_voltage);
+	if (info->user_charging_voltage_limit > 0 &&
+	    constant_voltage > info->user_charging_voltage_limit)
+		constant_voltage = info->user_charging_voltage_limit;
+
 	pr_debug("dhx--set constant_voltage:%d\n", constant_voltage);
 	charger_dev_set_constant_voltage(info->chg1_dev, constant_voltage);
 }
@@ -684,6 +691,7 @@ int mtk_switch_chr_full(struct charger_manager *info)
 static int mtk_switch_charging_current(struct charger_manager *info)
 {
 	swchg_select_charging_current_limit(info);
+	swchg_select_cv(info);
 	return 0;
 }
 

@@ -113,6 +113,10 @@ extern int charger_manager_enable_chg_type_det(
 extern int charger_manager_get_ibus(int *ibus);
 extern int charger_manager_set_input_suspend(int suspend);
 extern int charger_manager_is_input_suspend(void);
+extern int charger_manager_set_user_charging_current_limit(int current_uA);
+extern int charger_manager_get_user_charging_current_limit(void);
+extern int charger_manager_set_user_charging_voltage_limit(int voltage_uV);
+extern int charger_manager_get_user_charging_voltage_limit(void);
 extern int charger_manager_get_prop_system_temp_level(void);
 extern int charger_manager_get_prop_system_temp_level_max(void);
 extern void charger_manager_set_prop_system_temp_level(int temp_level);
